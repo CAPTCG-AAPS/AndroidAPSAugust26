@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.Density
@@ -115,7 +116,7 @@ class MainNavigationBarTest {
     fun itemsWithoutABadgeGetNoState() {
         compose.setContent {
             MaterialTheme {
-                MainNavigationBar(onManageClick = {}, onTreatmentClick = {}, automationTotal = 3)
+                MainNavigationBar(onManageClick = {}, onTreatmentClick = {}, automationAvailable = true)
             }
         }
 
@@ -141,7 +142,7 @@ class MainNavigationBarTest {
                         MainNavigationBar(
                             onManageClick = {},
                             onTreatmentClick = {},
-                            automationTotal = 3,
+                            automationAvailable = true,
                             objectivesSetupPlugin = objectivesPlugin(),
                             objectivesProgressText = "9/10",
                             objectivesProgressDescription = objectivesProgress,
@@ -160,6 +161,36 @@ class MainNavigationBarTest {
             }
         }
         assertThat(problems).isEmpty()
+    }
+
+    @Test
+    fun automationButtonIsVisibleWhenAvailable() {
+        compose.setContent {
+            MaterialTheme {
+                MainNavigationBar(
+                    onManageClick = {},
+                    onTreatmentClick = {},
+                    automationAvailable = true
+                )
+            }
+        }
+
+        compose.onNodeWithText("Automation").assertIsDisplayed()
+    }
+
+    @Test
+    fun automationButtonIsHiddenWhenUnavailable() {
+        compose.setContent {
+            MaterialTheme {
+                MainNavigationBar(
+                    onManageClick = {},
+                    onTreatmentClick = {},
+                    automationAvailable = false
+                )
+            }
+        }
+
+        compose.onNodeWithText("Automation").assertDoesNotExist()
     }
 
     private fun hasAnyStateDescription() = SemanticsMatcher("has a state description") { it.config.contains(SemanticsProperties.StateDescription) }

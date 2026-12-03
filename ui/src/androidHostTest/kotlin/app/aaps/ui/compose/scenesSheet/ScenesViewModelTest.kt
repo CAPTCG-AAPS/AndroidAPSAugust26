@@ -74,5 +74,6 @@ internal class ScenesViewModelTest {
         val state = sut.uiState.value
         assertThat(state.items).isEmpty()
         assertThat(state.sceneItems).isEmpty()
+        assertThat(state.automationAvailable).isFalse()
     }
 }

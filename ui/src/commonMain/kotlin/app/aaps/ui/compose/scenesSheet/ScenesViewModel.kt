@@ -63,7 +63,8 @@ data class SceneSheetItem(
 @Immutable
 data class ScenesUiState(
     val items: List<AutomationActionItem> = emptyList(),
-    val sceneItems: List<SceneSheetItem> = emptyList()
+    val sceneItems: List<SceneSheetItem> = emptyList(),
+    val automationAvailable: Boolean = false
 )
 
 // Registers itself: @ViewModelKey infers the key from the class. No graph entry, and deliberately
@@ -166,7 +167,8 @@ class ScenesViewModel(
             // (Previously called automation.userEvents() which re-snapshots independently and was
             // also pre-filtering isEnabled — making the inline filter partly redundant.)
             // Automation executes on master only — a client never lists runnable user actions.
-            val items = if (watchOnly || !automation.executionEnabled) emptyList()
+            val automationAvailable = !watchOnly && automation.executionEnabled
+            val items = if (!automationAvailable) emptyList()
             else automation.events.value.filter { it.userAction && it.isEnabled && it.canRun() }.map { event ->
                 AutomationActionItem(
                     eventId = event.id,
@@ -179,7 +181,7 @@ class ScenesViewModel(
                 )
             }
 
-            _uiState.update { it.copy(items = items, sceneItems = scenes) }
+            _uiState.update { it.copy(items = items, sceneItems = scenes, automationAvailable = automationAvailable) }
         }
     }
 

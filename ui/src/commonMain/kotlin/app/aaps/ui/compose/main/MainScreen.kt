@@ -553,9 +553,8 @@ fun MainScreen(
                                 scenesViewModel.refreshState()
                                 showAutomationSheet = true
                             },
-                            // Total drives nav-button visibility (button stays visible whenever
-                            // scenes/automation exist, even if currently un-activatable).
-                            automationTotal = automationState.items.size + automationState.sceneItems.size,
+                            // Automation availability drives navigation button visibility.
+                            automationAvailable = automationState.automationAvailable || automationState.sceneItems.isNotEmpty(),
                             pumpSetupPlugin = pumpSetupPlugin,
                             bgSetupPlugin = bgSetupPlugin,
                             bgQualityBadgeIcon = bgQualityBadgeIcon,

@@ -69,7 +69,7 @@ fun ScenesBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = stringResource(CoreUiStrings.scenes),
+                    text = stringResource(CoreUiStrings.automation),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)

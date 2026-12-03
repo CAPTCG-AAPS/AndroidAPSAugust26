@@ -45,8 +45,8 @@ fun MainNavigationBar(
     /** On a client, hide the mutating nav buttons (Treatments + Scenes) until paired. Always true on master. */
     masterOrPairedClient: Boolean = true,
     onAutomationClick: () -> Unit = {},
-    /** Total scenes + automation items defined — drives whether the nav button is shown at all. */
-    automationTotal: Int = 0,
+    /** Whether automation is available on this installation — drives whether the nav button is shown at all. */
+    automationAvailable: Boolean = false,
     pumpSetupPlugin: PluginBase? = null,
     bgSetupPlugin: PluginBase? = null,
     bgQualityBadgeIcon: ImageVector? = null,
@@ -101,21 +101,19 @@ fun MainNavigationBar(
             )
         }
 
-        // Scenes/automation button — visible whenever scenes or automation items exist on a paired
-        // client (regardless of pump/loop/profile state). Items that cannot start now are shown inside
-        // the sheet, dimmed with the reason. No badge, for the same reason as Treatments.
-        if (masterOrPairedClient && role.allows(ElementType.SCENE.role) && automationTotal > 0) {
+        // Automation button is visible when automation is available and role permissions allow it.
+        if (masterOrPairedClient && role.allows(ElementType.SCENE.role) && automationAvailable) {
             NavigationBarItem(
                 selected = false,
                 onClick = onAutomationClick,
                 icon = {
                     Icon(
                         imageVector = IcAutomation,
-                        contentDescription = stringResource(CoreUiStrings.scenes),
+                        contentDescription = stringResource(CoreUiStrings.automation),
                         modifier = Modifier.size(24.dp)
                     )
                 },
-                label = { NavLabel(stringResource(CoreUiStrings.scenes)) },
+                label = { NavLabel(stringResource(CoreUiStrings.automation)) },
                 colors = navColors
             )
         }
