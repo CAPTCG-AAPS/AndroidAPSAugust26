@@ -77,7 +77,7 @@ class OneTimePassword(
     }
 
     private fun generateOneTimePassword(counter: Long): String =
-        key?.let { String.format(Locale.getDefault(), "%06d", totp.generateOneTimePassword(key, counter)) } ?: ""
+        key?.let { String.format(Locale.ROOT, "%06d", totp.generateOneTimePassword(key, counter)) } ?: ""
 
     /**
      * Check if given OTP+PIN is valid
