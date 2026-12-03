@@ -25,6 +25,7 @@ import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.timeout
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import kotlin.reflect.KClass
@@ -102,11 +103,9 @@ class TidepoolPluginTest : TestBaseWithProfile() {
             receiverDelegate, authFlowOut, tidepoolRepository, dateUtil, persistenceLayer, mock()
         )
         runBlocking { plugin.onStart() }
-        Thread.sleep(500) // Ensure flow collector has started and processed initial value
         connectivityFlow.value = ConnectivityStatus("Connected", allowed = true, connected = true)
-        Thread.sleep(1000) // Allow flow collector on Dispatchers.IO to process
 
-        verify(authFlowOut).updateConnectionStatus(eq(AuthFlowOut.ConnectionStatus.FETCHING_TOKEN), eq("Connecting"))
+        verify(authFlowOut, timeout(5000)).updateConnectionStatus(eq(AuthFlowOut.ConnectionStatus.FETCHING_TOKEN), eq("Connecting"))
         runBlocking { plugin.onStop() }
     }
 
