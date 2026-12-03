@@ -1101,7 +1101,15 @@ class CustomWatchface : BaseWatchFace(), CwfRenderTarget {
                                     .put(JsonKeys.GRAVITY.key, GravityMap.key(view.gravity))
                                     .put(JsonKeys.FONT.key, FontMap.key())
                                     .put(JsonKeys.FONTSTYLE.key, StyleMap.key(view.typeface.style))
-                                    .put(JsonKeys.FONTCOLOR.key, String.format("#%06X", 0xFFFFFF and view.currentTextColor))
+                                    .put(
+                                        JsonKeys.FONTCOLOR.key,
+                                        when (it) {
+                                            ViewMap.SGV -> JsonKeyValues.BGCOLOR.key
+                                            ViewMap.SGV_EXT1 -> JsonKeyValues.BGCOLOR_EXT1.key
+                                            ViewMap.SGV_EXT2 -> JsonKeyValues.BGCOLOR_EXT2.key
+                                            else -> String.format("#%06X", 0xFFFFFF and view.currentTextColor)
+                                        }
+                                    )
                             )
 
                         // Complication placeholders (FrameLayout) get position/size/visibility here
