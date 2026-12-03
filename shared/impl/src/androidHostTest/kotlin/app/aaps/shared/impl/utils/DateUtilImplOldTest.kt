@@ -4,7 +4,7 @@ import android.content.Context
 import app.aaps.core.data.time.SystemTimeZone
 import app.aaps.core.data.time.T
 import com.google.common.truth.Truth
-import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
@@ -19,27 +19,25 @@ class DateUtilImplOldTest() {
 
     @Mock lateinit var context: Context
 
-    companion object {
 
-        private lateinit var savedTimeZone: TimeZone
+    private lateinit var savedTimeZone: TimeZone
 
-        @BeforeEach
-        
-        fun setDefaultTimezoneUtc() {
-            savedTimeZone = TimeZone.getDefault()
-            TimeZone.setDefault(SimpleTimeZone(0, "UTC"))
-            // DateUtilImpl asks SystemTimeZone, which answers from its last read, so a default zone
-            // moved by a test has to be reported - as a device reports one through
-            // `TimeDateOrTZChangeReceiver`.
-            SystemTimeZone.invalidate()
-        }
+    @BeforeEach
 
-        @AfterAll
+    fun setDefaultTimezoneUtc() {
+        savedTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(SimpleTimeZone(0, "UTC"))
+        // DateUtilImpl asks SystemTimeZone, which answers from its last read, so a default zone
+        // moved by a test has to be reported - as a device reports one through
+        // `TimeDateOrTZChangeReceiver`.
+        SystemTimeZone.invalidate()
+    }
 
-        fun restoreDefaultTimezone() {
-            TimeZone.setDefault(savedTimeZone)
-            SystemTimeZone.invalidate()
-        }
+    @AfterEach
+
+    fun restoreDefaultTimezone() {
+        TimeZone.setDefault(savedTimeZone)
+        SystemTimeZone.invalidate()
     }
 
     @Test
