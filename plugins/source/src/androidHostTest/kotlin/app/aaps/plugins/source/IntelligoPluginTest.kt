@@ -2,6 +2,7 @@ package app.aaps.plugins.source
 
 import android.content.ContentResolver
 import android.database.Cursor
+import android.net.Uri
 import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.GV
 import app.aaps.core.data.model.GlucoseUnit
@@ -15,9 +16,12 @@ import app.aaps.shared.tests.TestBaseWithProfile
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mock
+import org.mockito.MockedStatic
+import org.mockito.Mockito
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.mock
@@ -33,8 +37,13 @@ class IntelligoPluginTest : TestBaseWithProfile() {
 
     private lateinit var intelligoPlugin: IntelligoPlugin
 
+    private lateinit var uriMock: MockedStatic<Uri>
+
     @BeforeEach
     fun setup() {
+        uriMock = Mockito.mockStatic(Uri::class.java)
+        uriMock.`when`<Uri> { Uri.parse(any()) }.thenReturn(mock<Uri>())
+
         whenever(context.contentResolver).thenReturn(contentResolver)
         whenever(contentResolver.query(anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())).thenReturn(cursor)
         runTest {
@@ -46,6 +55,11 @@ class IntelligoPluginTest : TestBaseWithProfile() {
         // Default cursor to be empty
         whenever(cursor.isAfterLast).thenReturn(true)
         whenever(cursor.moveToFirst()).thenReturn(false)
+    }
+
+    @AfterEach
+    fun tearDownUriMock() {
+        if (::uriMock.isInitialized) uriMock.close()
     }
 
     @Test
