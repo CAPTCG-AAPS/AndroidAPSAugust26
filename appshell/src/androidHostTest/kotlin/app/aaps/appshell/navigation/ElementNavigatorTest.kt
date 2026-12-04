@@ -194,6 +194,30 @@ class ElementNavigatorTest {
     // region static Quick Launch availability
 
     @Test
+    fun `a protected static shortcut does not navigate when authorization is denied`() {
+        val action = QuickLaunchAction.StaticAction(ElementType.PROFILE_MANAGEMENT)
+        whenever(mainViewModel.isStaticQuickLaunchAvailable(action)).thenReturn(true)
+        grantAuthorization(null)
+
+        sut.handleQuickLaunchAction(action)
+
+        assertThat(navigatedRoutes()).isEmpty()
+    }
+
+    @Test
+    fun `a protected static shortcut preserves read only authorization`() {
+        val action = QuickLaunchAction.StaticAction(ElementType.PROFILE_MANAGEMENT)
+        whenever(mainViewModel.isStaticQuickLaunchAvailable(action)).thenReturn(true)
+        grantAuthorization(ProtectionCheck.Protection.NONE)
+
+        sut.handleQuickLaunchAction(action)
+
+        assertThat(navigatedRoutes()).containsExactly(
+            AppRoute.Profile.createRoute(ScreenMode.PLAY)
+        )
+    }
+
+    @Test
     fun `an available static shortcut opens its screen`() {
         val action = QuickLaunchAction.StaticAction(ElementType.CONFIGURATION)
         whenever(mainViewModel.isStaticQuickLaunchAvailable(action)).thenReturn(true)
