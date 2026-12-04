@@ -1,10 +1,7 @@
 package app.aaps.pump.omnipod.common
 
-import android.os.Handler
-import android.os.Looper
 import androidx.annotation.VisibleForTesting
 import app.aaps.core.keys.interfaces.TextRef
-import app.aaps.pump.omnipod.common.ui.wizard.compose.O5OmnipodWizardViewModel
 import app.aaps.core.data.model.BS
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.data.pump.defs.ManufacturerType
@@ -94,8 +91,10 @@ import io.reactivex.rxjava3.core.Completable
 import io.reactivex.rxjava3.core.Single
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
@@ -141,8 +140,7 @@ class O5PumpPlugin @AssistedInject constructor(
     private val bolusProgressData: BolusProgressData,
     private val protectionCheck: ProtectionCheck,
     private val blePreCheck: BlePreCheck,
-    private val config: Config,
-    @Assisted createWizard: () -> O5OmnipodWizardViewModel
+    private val config: Config
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
         .mainType(PluginType.PUMP)
@@ -152,7 +150,7 @@ class O5PumpPlugin @AssistedInject constructor(
                 protectionCheck = protectionCheck,
                 blePreCheck = blePreCheck,
                 rh = rh,
-                createWizard = createWizard
+                bleManager = bleManager
             )
         }
         .icon(IcPluginOmnipod)
@@ -164,7 +162,7 @@ class O5PumpPlugin @AssistedInject constructor(
 
     @AssistedFactory
     interface Factory {
-        fun create(bleManager: O5BleManager, createWizard: () -> O5OmnipodWizardViewModel): O5PumpPlugin
+        fun create(bleManager: O5BleManager): O5PumpPlugin
     }
 
     /** Scopes the alert-preference observer started in [onStart]; cancelled in [onStop]. */
@@ -174,8 +172,7 @@ class O5PumpPlugin @AssistedInject constructor(
     @Volatile private var bolusDeliveryInProgress = false
     @Volatile private var stopConnecting: CountDownLatch? = null
 
-    private var handler: Handler? = null
-    private var statusChecker: Runnable
+    private var statusChecker: Job? = null
 
     /** Wall-clock time the standing pod warnings may next be re-checked. See [updatePodWarnings]. */
     private var nextPodWarningCheck = 0L
@@ -205,25 +202,20 @@ class O5PumpPlugin @AssistedInject constructor(
         private val pumpDescription = PumpDescription().fillFor(PumpType.OMNIPOD_5)
     }
 
-    init {
-        statusChecker = Runnable {
-            refreshStatusOnUnacknowledgedCommands()
-            // Re-arm only while a dose is still unconfirmed, so the tick stops on its own
-            // once there is nothing left to reconcile.
-            if (podStateManager.pendingDoseCommand != null) {
-                handler?.postDelayed(statusChecker, STATUS_CHECK_INTERVAL_MS)
-            }
-        }
-    }
-
     /**
      * (Re)starts the 60s [statusChecker] tick. Called wherever a dose-affecting command records a
      * pending marker, so an unconfirmed dose is reconciled promptly instead of waiting for the next
      * loop-driven read. The tick self-stops once the marker clears.
      */
+    @Synchronized
     private fun armStatusChecker() {
-        handler?.removeCallbacks(statusChecker)
-        handler?.postDelayed(statusChecker, STATUS_CHECK_INTERVAL_MS)
+        statusChecker?.cancel()
+        statusChecker = scope?.launch {
+            while (podStateManager.pendingDoseCommand != null) {
+                delay(STATUS_CHECK_INTERVAL_MS)
+                refreshStatusOnUnacknowledgedCommands()
+            }
+        }
     }
 
     /**
@@ -239,24 +231,21 @@ class O5PumpPlugin @AssistedInject constructor(
      *
      * Mirrors `OmnipodDashPumpPlugin.refreshStatusOnUnacknowledgedCommands`.
      */
-    private fun refreshStatusOnUnacknowledgedCommands() {
+    private suspend fun refreshStatusOnUnacknowledgedCommands() {
         if (podStateManager.activationProgress == ActivationProgress.COMPLETED &&
             podStateManager.pendingDoseCommand != null &&
             commandQueue.size() == 0 &&
             commandQueue.performing() == null
         ) {
-            scope?.launch { commandQueue.readStatus(rh.gs(R.string.omnipod_5_unconfirmed_command)) }
+            commandQueue.readStatus(rh.gs(R.string.omnipod_5_unconfirmed_command))
         }
     }
 
     override suspend fun onStart() {
         super.onStart()
-        handler = Handler(Looper.getMainLooper())
-        if (podStateManager.pendingDoseCommand != null) {
-            handler?.postDelayed(statusChecker, STATUS_CHECK_INTERVAL_MS)
-        }
         val newScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        scope = newScope
+        synchronized(this) { scope = newScope }
+        if (podStateManager.pendingDoseCommand != null) armStatusChecker()
         // Push the pod's alert configuration as soon as any alert preference changes. Without
         // this nothing ever raises CommandUpdateAlertConfiguration, so edits to the expiration
         // or low-reservoir settings sat in preferences and never reached the pod. drop(1) skips
@@ -274,10 +263,11 @@ class O5PumpPlugin @AssistedInject constructor(
 
     override suspend fun onStop() {
         super.onStop()
-        handler?.removeCallbacks(statusChecker)
-        handler = null
-        scope?.cancel()
-        scope = null
+        synchronized(this) {
+            scope?.cancel()
+            scope = null
+            statusChecker = null
+        }
     }
 
     // -- connection lifecycle -------------------------------------------------------------

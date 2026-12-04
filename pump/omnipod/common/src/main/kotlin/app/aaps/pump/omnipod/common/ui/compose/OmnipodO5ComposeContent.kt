@@ -14,7 +14,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.aaps.core.ui.compose.LocalMetroViewModelFactory
+import app.aaps.core.ui.compose.platformMetroViewModelFactory
+import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
 import app.aaps.core.ui.compose.metroViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.aaps.core.interfaces.protection.ProtectionCheck
@@ -50,7 +54,7 @@ class OmnipodO5ComposeContent(
     private val protectionCheck: ProtectionCheck,
     private val blePreCheck: BlePreCheck,
     private val rh: ResourceHelper,
-    private val createWizard: () -> O5OmnipodWizardViewModel
+    private val bleManager: O5BleManager
 ) : ComposablePluginContent {
 
     @Composable
@@ -160,7 +164,13 @@ class OmnipodO5ComposeContent(
                 KeepScreenOnEffect()
                 BlePreCheckHost(blePreCheck = blePreCheck, onFailed = { showWizard = false })
 
-                val wizardViewModel = viewModel<O5OmnipodWizardViewModel>(initializer = { createWizard() })
+                val wizardExtras = remember(bleManager) {
+                    MutableCreationExtras().apply { set(O5OmnipodWizardViewModel.BleManagerKey, bleManager) }
+                }
+                val wizardViewModel: O5OmnipodWizardViewModel = viewModel(
+                    factory = LocalMetroViewModelFactory.current ?: platformMetroViewModelFactory(),
+                    extras = wizardExtras
+                )
                 val wizardReady by wizardViewModel.ready.collectAsStateWithLifecycle()
                 LaunchedEffect(wizardReady, isDeactivation, wizardActivationType) {
                     if (!wizardReady) return@LaunchedEffect

@@ -43,7 +43,8 @@ class PumpViewModelsTest {
         val expected = pumpViewModels()
         check(expected.isNotEmpty()) { "Found no pump view models on the classpath - the scan broke" }
 
-        val contributed = testRoot().viewModelProviders.keys.map { it.java }
+        val root = testRoot()
+        val contributed = (root.viewModelProviders.keys + root.assistedFactoryProviders.keys).map { it.java }
 
         assertThat(contributed).containsAtLeastElementsIn(expected)
     }

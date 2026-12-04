@@ -243,10 +243,13 @@ class PersistedO5PodStateManager @Inject constructor(
         }
 
     override var pendingDoseCommand: O5PodStateManager.PendingDoseCommand?
+        @Synchronized
         get() = podState.pendingDoseCommand
+        @Synchronized
         set(value) {
-            podState.pendingDoseCommand = value
-            store()
+            val state = podState
+            persist(state.copy(pendingDoseCommand = value))
+            state.pendingDoseCommand = value
         }
 
     override val podStatus: PodStatus? get() = podState.podStatus
@@ -477,15 +480,17 @@ class PersistedO5PodStateManager @Inject constructor(
     @Synchronized
     private fun store() {
         try {
-            val cleanPodState = podState.copy(ltk = null, encryptedLtk = null)
-            logger.debug(LTag.PUMPCOMM, "Storing Omnipod 5 pod state: ${cleanPodState.activationProgress}")
-
-            val encryptedLtk = podState.ltk?.let(cipher::encrypt) ?: podState.encryptedLtk
-            val serialized = gson.toJson(podState.copy(ltk = null, encryptedLtk = encryptedLtk))
-            preferences.put(O5StringNonPreferenceKey.PodState, serialized)
+            persist(podState)
         } catch (ex: Exception) {
             logger.error(LTag.PUMPCOMM, "Failed to store O5 Pod state", ex)
         }
+    }
+
+    private fun persist(state: PodState) {
+        logger.debug(LTag.PUMPCOMM, "Storing Omnipod 5 pod state: ${state.activationProgress}")
+        val encryptedLtk = state.ltk?.let(cipher::encrypt) ?: state.encryptedLtk
+        val serialized = gson.toJson(state.copy(ltk = null, encryptedLtk = encryptedLtk))
+        preferences.put(O5StringNonPreferenceKey.PodState, serialized)
     }
 
     private fun load(): PodState {

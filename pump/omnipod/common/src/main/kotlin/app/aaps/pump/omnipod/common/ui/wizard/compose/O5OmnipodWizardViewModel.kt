@@ -2,6 +2,7 @@ package app.aaps.pump.omnipod.common.ui.wizard.compose
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
+import androidx.lifecycle.viewmodel.CreationExtras
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.data.time.T
@@ -55,6 +56,11 @@ import app.aaps.pump.omnipod.common.util.mapProfileToBasalProgram
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactoryKey
 import io.reactivex.rxjava3.core.Single
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -97,8 +103,17 @@ class O5OmnipodWizardViewModel @AssistedInject constructor(
     rxBus: RxBus
 ) : OmnipodWizardViewModel(logger, aapsSchedulers, pumpEnactResultProvider, profileFunction, profileRepository, insulinManager, persistenceLayer, rh, rxBus) {
 
+    companion object {
+        internal val BleManagerKey = object : CreationExtras.Key<O5BleManager> {}
+    }
+
+    @ContributesIntoMap(AppScope::class, binding = binding<ViewModelAssistedFactory>())
+    @ViewModelAssistedFactoryKey(O5OmnipodWizardViewModel::class)
     @AssistedFactory
-    interface Factory {
+    interface Factory : ViewModelAssistedFactory {
+        override fun create(extras: CreationExtras): O5OmnipodWizardViewModel =
+            create(requireNotNull(extras[BleManagerKey]))
+
         fun create(bleManager: O5BleManager): O5OmnipodWizardViewModel
     }
 

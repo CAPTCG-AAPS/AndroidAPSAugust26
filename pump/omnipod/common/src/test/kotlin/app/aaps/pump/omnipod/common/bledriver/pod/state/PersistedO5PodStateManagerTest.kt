@@ -18,6 +18,7 @@ import app.aaps.shared.tests.TestBase
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
@@ -125,6 +126,18 @@ class PersistedO5PodStateManagerTest : TestBase() {
         assertThat(reader.pendingDoseCommand).isEqualTo(pending)
         assertThat(reader.pendingDoseCommand!!.bolusType).isEqualTo(BS.Type.SMB)
         assertThat(reader.pendingDoseCommand!!.bolusRecordExpected).isTrue()
+    }
+
+    @Test
+    fun `a failed write leaves the previous pending dose available for recovery`() {
+        val writer = newManager()
+        val pending = O5PodStateManager.PendingDoseCommand(type = O5PodStateManager.PendingDoseType.BOLUS, startedAt = 100L)
+        writer.pendingDoseCommand = pending
+        whenever(preferences.put(eq(O5StringNonPreferenceKey.PodState), any())).thenThrow(IllegalStateException("Write failed"))
+
+        assertThrows<IllegalStateException> { writer.pendingDoseCommand = null }
+        assertThat(writer.pendingDoseCommand).isEqualTo(pending)
+        assertThat(newManager().pendingDoseCommand).isEqualTo(pending)
     }
 
     @Test

@@ -80,7 +80,7 @@ class O5PumpPluginTest : TestBaseWithProfile() {
     fun setup() {
         plugin = O5PumpPlugin(
             aapsLogger, rh, preferences, commandQueue, bleManager, podStateManager, pumpSync,
-            notificationManager, pumpEnactResultProvider, bolusProgressData, protectionCheck, blePreCheck, config, { error("Wizard is not used by pump command tests") }
+            notificationManager, pumpEnactResultProvider, bolusProgressData, protectionCheck, blePreCheck, config
         )
         // TestBaseWithProfile's rh mock only stubs a handful of generic strings (ok/error/
         // mgdl/mmol) - these are the ones O5PumpPlugin itself uses for PumpEnactResult
