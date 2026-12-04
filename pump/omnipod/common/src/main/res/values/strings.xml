@@ -215,4 +215,7 @@
     <string name="omnipod_common_command_not_sent">Command not sent</string>
     <string name="omnipod_common_command_not_received_by_the_pod">Command not received by the pod</string>
     <string name="omnipod_common_unknown">Unknown state for the command</string>
+    <string name="omnipod_5_name">Omnipod 5</string>
+    <string name="omnipod_5_name_short">O5</string>
+    <string name="omnipod_5_pump_description">Omnipod 5 patch pump, running as a manual pod under AAPS\'s control.</string>
 </resources>
