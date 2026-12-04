@@ -453,11 +453,8 @@ internal class MainViewModelTest {
                     calibrationAvailable
             }
 
-        whenever(quickLaunchResolver.isShownNow(any()))
-            .thenAnswer {
-                it.getArgument<QuickLaunchAction>(0) != calibration ||
-                    calibrationAvailable
-            }
+        // Static availability is checked independently of QuickWizard timing.
+        whenever(quickLaunchResolver.isShownNow(any())).thenReturn(true)
 
         whenever(quickLaunchResolver.resolveItem(any()))
             .thenAnswer {

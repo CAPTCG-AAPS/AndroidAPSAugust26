@@ -200,6 +200,12 @@ class MainViewModel(
                 // role are combined in only to re-emit on a change; the predicate reads the current state through
                 // visibilityContext.
                 .filter { it.action.elementType?.isAvailable(visibilityContext) ?: true }
+                // Hide static shortcuts unsupported by the current configuration
+                // without removing them from saved preferences.
+                .filter {
+                    it.action !is QuickLaunchAction.StaticAction ||
+                        quickLaunchResolver.isValid(it.action)
+                }
                 // (2) Hide QuickWizard entries that are not active now.
                 .filter { quickLaunchResolver.isShownNow(it.action) }
                 // (3) Scene actions disable while the master is transiently unreachable.
@@ -601,8 +607,12 @@ class MainViewModel(
     fun refreshQuickLaunch(json: String = preferences.get(StringNonKey.QuickLaunchActions)) {
         val actions = QuickLaunchSerializer.fromJson(json)
 
-        // Validate dynamic actions and collect valid ones
-        val validated = actions.filter { action -> quickLaunchResolver.isValid(action) }
+        // Keep static shortcuts saved when temporarily unavailable.
+        // Continue removing invalid dynamic actions.
+        val validated = actions.filter { action ->
+            action is QuickLaunchAction.StaticAction ||
+                quickLaunchResolver.isValid(action)
+        }
 
         // If validation removed items, persist the cleaned list
         if (validated.size != actions.size) {
