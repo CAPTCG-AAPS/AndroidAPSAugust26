@@ -386,6 +386,23 @@ private val migration35to36 = object : Migration(35, 36) {
     }
 }
 
+private val migration36to37 = object : Migration(36, 37) {
+    override fun migrate(connection: SQLiteConnection) {
+        // August26 already had this column at v36; dev41 used v36 for sensor names.
+        for (table in listOf(TABLE_BOLUSES, TABLE_PROFILE_SWITCHES, TABLE_EFFECTIVE_PROFILE_SWITCHES)) {
+            val hasInhaledColumn = connection.prepare("PRAGMA table_info(`$table`)").use { columns ->
+                var found = false
+                while (columns.step() && !found) found = columns.getText(1) == "isInhaled"
+                found
+            }
+            if (!hasInhaledColumn) {
+                connection.execSQL("ALTER TABLE `$table` ADD COLUMN isInhaled INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+        dropCustomIndexes(connection)
+    }
+}
+
 /** Every migration, in order. Passed to the Room builder by each platform. */
 internal val databaseMigrations: Array<Migration> = arrayOf(
     migration22to23,
@@ -402,4 +419,5 @@ internal val databaseMigrations: Array<Migration> = arrayOf(
     migration33to34,
     migration34to35,
     migration35to36,
+    migration36to37,
 )
