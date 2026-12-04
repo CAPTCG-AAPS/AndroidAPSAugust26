@@ -50,6 +50,7 @@ class StaticTileSourceTest {
         whenever(resources.getString(R.string.menu_treatment_short)).thenReturn("treat")
         whenever(resources.getString(R.string.menu_treatment)).thenReturn("Treatment")
         whenever(resources.getString(R.string.action_insulin)).thenReturn("Insulin")
+        whenever(resources.getString(R.string.action_afrezza)).thenReturn("Afrezza")
         whenever(resources.getString(R.string.action_carbs)).thenReturn("Carbs")
         whenever(resources.getString(R.string.action_ecarbs)).thenReturn("eCarbs")
         whenever(resources.getString(R.string.menu_tempt)).thenReturn("TT")

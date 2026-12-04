@@ -29,6 +29,7 @@ enum class ElementType(
     // Treatment dialogs — all ride the signed Client-Control channel (RoleBranch/BatchExecutor), so an
     // unpaired client must not surface them: CLIENT_PAIRED hides them until paired (always shown on master).
     // A meal assistant may give insulin and enter carbs: these five.
+    AFREZZA(category = ElementCategory.TREATMENT, protection = ProtectionCheck.Protection.BOLUS, visibility = ElementVisibility { !it.isClient }, role = ClientRole.MealAssistant),
     INSULIN(category = ElementCategory.TREATMENT, searchable = true, protection = ProtectionCheck.Protection.BOLUS, visibility = ElementVisibility.MASTER_OR_PAIRED_CLIENT, role = ClientRole.MealAssistant),
     CARBS(category = ElementCategory.TREATMENT, searchable = true, protection = ProtectionCheck.Protection.BOLUS, visibility = ElementVisibility.MASTER_OR_PAIRED_CLIENT, role = ClientRole.MealAssistant),
     BOLUS_WIZARD(category = ElementCategory.TREATMENT, searchable = true, protection = ProtectionCheck.Protection.BOLUS, visibility = ElementVisibility.MASTER_OR_PAIRED_CLIENT, role = ClientRole.MealAssistant),

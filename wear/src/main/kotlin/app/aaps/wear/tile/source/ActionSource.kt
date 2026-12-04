@@ -8,6 +8,7 @@ import app.aaps.core.interfaces.sharedPreferences.SP
 import app.aaps.wear.R
 import app.aaps.wear.interaction.actions.BackgroundActionActivity
 import app.aaps.wear.interaction.actions.BolusActivity
+import app.aaps.wear.interaction.actions.AfrezzaActivity
 import app.aaps.wear.interaction.actions.CarbActivity
 import app.aaps.wear.interaction.actions.ECarbActivity
 import app.aaps.wear.interaction.actions.TempTargetActivity
@@ -70,7 +71,14 @@ class ActionSource(context: Context, sp: SP, aapsLogger: AAPSLogger) : StaticTil
                 iconRes = R.drawable.ic_profile_switch,
                 activityClass = BackgroundActionActivity::class.java.name,
                 action = EventData.ActionProfileSwitchSendInitialData(System.currentTimeMillis())
-            )
+            ),
+            StaticAction(
+                settingName = "afrezza",
+                buttonText = resources.getString(R.string.action_afrezza),
+                settingLabel = resources.getString(R.string.action_afrezza),
+                iconRes = R.drawable.ic_bolus,
+                activityClass = AfrezzaActivity::class.java.name,
+            ),
         )
     }
 

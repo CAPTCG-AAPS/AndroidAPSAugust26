@@ -49,6 +49,7 @@ internal class ActionSourceTest {
         whenever(resources.getString(R.string.menu_treatment_short)).thenReturn("Treat")
         whenever(resources.getString(R.string.menu_treatment)).thenReturn("Treatment label")
         whenever(resources.getString(R.string.action_insulin)).thenReturn("Insulin")
+        whenever(resources.getString(R.string.action_afrezza)).thenReturn("Afrezza")
         whenever(resources.getString(R.string.action_carbs)).thenReturn("Carbs")
         whenever(resources.getString(R.string.action_ecarbs)).thenReturn("eCarbs")
         whenever(resources.getString(R.string.menu_tempt)).thenReturn("TT")
@@ -78,12 +79,12 @@ internal class ActionSourceTest {
     }
 
     @Test
-    fun getActionsReturnsSevenActionsWithExpectedSettingNames() {
+    fun getActionsReturnsEightActionsWithExpectedSettingNames() {
         val actions = actionSource.getActions(resources)
 
-        assertThat(actions).hasSize(7)
+        assertThat(actions).hasSize(8)
         assertThat(actions.map { it.settingName })
-            .containsExactly("wizard", "treatment", "bolus", "carbs", "ecarbs", "temp_target", "profile_switch")
+            .containsExactly("wizard", "treatment", "bolus", "carbs", "ecarbs", "temp_target", "profile_switch", "afrezza")
             .inOrder()
     }
 
@@ -194,7 +195,8 @@ internal class ActionSourceTest {
                 R.drawable.ic_carbs_orange,
                 R.drawable.ic_carbs_orange,
                 R.drawable.ic_temptarget_flat,
-                R.drawable.ic_profile_switch
+                R.drawable.ic_profile_switch,
+                R.drawable.ic_bolus
             )
             .inOrder()
     }

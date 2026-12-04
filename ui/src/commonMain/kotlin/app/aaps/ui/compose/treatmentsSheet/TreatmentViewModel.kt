@@ -26,6 +26,7 @@ import app.aaps.core.interfaces.utils.Round
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.constraints.ConstraintObject
+import app.aaps.core.objects.insulin.AfrezzaDoseLogger
 import app.aaps.core.objects.wizard.QuickWizard
 import app.aaps.core.objects.wizard.QuickWizardEntry
 import app.aaps.core.objects.wizard.QuickWizardMode
@@ -67,7 +68,8 @@ class TreatmentViewModel(
     private val quickWizard: QuickWizard,
     private val rxBus: RxBus,
     private val aapsLogger: AAPSLogger,
-    private val elementAvailability: ElementAvailability
+    private val elementAvailability: ElementAvailability,
+    private val afrezza: AfrezzaDoseLogger
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TreatmentUiState())
@@ -120,6 +122,7 @@ class TreatmentViewModel(
                     showCalibration = showCalibration,
                     showTreatment = showTreatment,
                     showInsulin = showInsulin,
+                    showAfrezza = afrezza.configuration() != null,
                     showCarbs = showCarbs,
                     showCalculator = showCalculator,
                     cgmIcon = cgmIcon,

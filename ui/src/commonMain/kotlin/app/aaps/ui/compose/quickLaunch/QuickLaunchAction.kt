@@ -78,6 +78,7 @@ sealed class QuickLaunchAction {
 
         // Source-compatible aliases
         val Insulin = StaticAction(ElementType.INSULIN)
+        val Afrezza = StaticAction(ElementType.AFREZZA)
         val Carbs = StaticAction(ElementType.CARBS)
         val Wizard = StaticAction(ElementType.BOLUS_WIZARD)
         val Treatment = StaticAction(ElementType.TREATMENT)
@@ -115,7 +116,7 @@ sealed class QuickLaunchAction {
          * `PAIR_WITH_MASTER`, which is a one time setup step and not something to keep on a toolbar.
          */
         val staticActions: List<QuickLaunchAction> = listOf(
-            Insulin, Carbs, Wizard, Treatment, Cgm, Calibration,
+            Insulin, Afrezza, Carbs, Wizard, Treatment, Cgm, Calibration,
             ProfileSwitch, InsulinManagement, TempTargetManagement, QuickWizardManagement,
             SceneManagement, AutomationManagement, FoodManagement, RunningMode,
             AuthorizedClients,

@@ -294,7 +294,7 @@ internal fun MealLinkItem(
                             // On its own line and never cut short: its end is the concentration, the part
                             // that matters after an insulin change.
                             val activeLabel = profile?.iCfg?.insulinLabel
-                            if (bolus.iCfg.insulinLabel != activeLabel) {
+                            if (!bolus.iCfg.isInhaled && bolus.iCfg.insulinLabel != activeLabel) {
                                 Text(
                                     text = bolus.iCfg.insulinLabel,
                                     fontSize = 11.sp,
@@ -308,7 +308,7 @@ internal fun MealLinkItem(
                         Text(
                             text = when (bolus.type) {
                                 BS.Type.SMB     -> stringResource(CoreUiStrings.smb_shortname)
-                                BS.Type.NORMAL  -> stringResource(CoreUiStrings.careportal_mealbolus)
+                                BS.Type.NORMAL  -> if (bolus.iCfg.isInhaled) stringResource(app.aaps.core.interfaces.InterfacesStrings.inhaled_afrezza) else stringResource(CoreUiStrings.careportal_mealbolus)
                                 BS.Type.PRIMING -> stringResource(CoreUiStrings.prime_fill)
                             },
                             modifier = Modifier.padding(start = 8.dp),

@@ -62,6 +62,7 @@ fun TreatmentBottomSheet(
     showInsulin: Boolean,
     showCarbs: Boolean,
     showCalculator: Boolean,
+    showAfrezza: Boolean = false,
     cgmIcon: ImageVector?,
     showSettingsIcon: Boolean,
     // QuickWizard
@@ -95,6 +96,7 @@ fun TreatmentBottomSheet(
                 showInsulin = showInsulin,
                 showCarbs = showCarbs,
                 showCalculator = showCalculator,
+                showAfrezza = showAfrezza,
                 cgmIcon = cgmIcon,
                 showSettingsIcon = showSettingsIcon,
                 onSettingsClick = { showSettings = true }
@@ -117,6 +119,7 @@ internal fun TreatmentSelectionContent(
     showInsulin: Boolean,
     showCarbs: Boolean,
     showCalculator: Boolean,
+    showAfrezza: Boolean = false,
     cgmIcon: ImageVector?,
     showSettingsIcon: Boolean,
     onSettingsClick: () -> Unit
@@ -228,6 +231,16 @@ internal fun TreatmentSelectionContent(
                 disabledAlpha = disabledAlpha,
                 onDismiss = onDismiss,
                 onClick = { onNavigate(NavigationRequest.Element(ElementType.CGM)) }
+            )
+        }
+
+        if (showAfrezza) {
+            TreatmentItem(
+                elementType = ElementType.AFREZZA,
+                enabled = editingEnabled,
+                disabledAlpha = disabledAlpha,
+                onDismiss = onDismiss,
+                onClick = { onNavigate(NavigationRequest.Element(ElementType.AFREZZA)) }
             )
         }
 

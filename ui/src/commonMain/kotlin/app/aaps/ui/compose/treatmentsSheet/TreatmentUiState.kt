@@ -15,6 +15,7 @@ data class TreatmentUiState(
     val showTreatment: Boolean = true,
     val showInsulin: Boolean = true,
     val showCarbs: Boolean = true,
+    val showAfrezza: Boolean = false,
     val showCalculator: Boolean = true,
 
     // The active BG source's own icon for the CGM button, or null for the generic CGM icon

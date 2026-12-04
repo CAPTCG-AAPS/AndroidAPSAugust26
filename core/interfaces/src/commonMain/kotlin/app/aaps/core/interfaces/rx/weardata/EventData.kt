@@ -114,6 +114,12 @@ sealed class EventData : Event() {
     data class ActionBolusPreCheck(val insulin: Double, val carbs: Int) : EventData()
 
     @Serializable
+    data class ActionAfrezzaPreCheck(val units: Int) : EventData()
+
+    @Serializable
+    data class ActionAfrezzaConfirmed(val requestId: String) : EventData()
+
+    @Serializable
     data class ActionFillPreCheck(val insulin: Double) : EventData()
 
     @Serializable

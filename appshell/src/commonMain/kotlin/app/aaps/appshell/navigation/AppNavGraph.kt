@@ -84,6 +84,7 @@ import app.aaps.ui.compose.extendedBolusDialog.ExtendedBolusDialogScreen
 import app.aaps.ui.compose.fillDialog.FillDialogScreen
 import app.aaps.ui.compose.foodManagement.FoodManagementViewModel
 import app.aaps.ui.compose.history.HistoryScreen
+import app.aaps.ui.compose.afrezzaDialog.AfrezzaDialogScreen
 import app.aaps.ui.compose.insulinDialog.InsulinDialogScreen
 import app.aaps.ui.compose.insulinManagement.InsulinManagementScreen
 import app.aaps.ui.compose.insulinManagement.InsulinManagementViewModel
@@ -327,6 +328,16 @@ fun NavGraphBuilder.appNavGraph(
             onNavigateBack = { navController.safePopBackStack() },
             onShowDeliveryError = { comment ->
                 onShowDeliveryError(comment, CoreUiStrings.treatmentdeliveryerror)
+            }
+        )
+    }
+
+    composable(route = AppRoute.AfrezzaDialog.route) {
+        AfrezzaDialogScreen(
+            onDismiss = { navController.safePopBackStack() },
+            onWizard = {
+                navController.safePopBackStack()
+                navController.navigate(AppRoute.WizardDialog.createRoute())
             }
         )
     }

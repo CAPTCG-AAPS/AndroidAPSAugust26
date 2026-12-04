@@ -985,6 +985,11 @@
             android:launchMode="singleInstance"
             android:theme="@style/WearAppCompatDark" />
         <activity
+            android:name=".interaction.actions.AfrezzaActivity"
+            android:exported="false"
+            android:label="@string/action_afrezza"
+            android:theme="@style/WearAppCompatDark" />
+        <activity
             android:name=".interaction.actions.FillActivity"
             android:exported="true"
             android:label="@string/menu_prime_fill"
