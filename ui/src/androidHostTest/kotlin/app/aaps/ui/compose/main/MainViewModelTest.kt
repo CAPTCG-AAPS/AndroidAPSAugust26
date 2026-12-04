@@ -432,25 +432,31 @@ internal class MainViewModelTest {
     }
 
     @Test
-    fun `unavailable calibration shortcut remains saved`() = runTest {
+    fun `unavailable calibration shortcut remains saved and returns when available`() = runTest {
         val calibration = QuickLaunchAction.Calibration
         val configButton = QuickLaunchAction.QuickLaunchConfig
-
         val json = QuickLaunchSerializer.toJson(
             listOf(calibration, configButton)
         )
 
+        var calibrationAvailable = false
+        val changes = MutableStateFlow(0)
+
         whenever(preferences.observe(StringNonKey.QuickLaunchActions))
             .thenReturn(MutableStateFlow(json))
 
+        whenever(quickWizard.changes).thenReturn(changes)
+
         whenever(quickLaunchResolver.isValid(any()))
             .thenAnswer {
-                it.getArgument<QuickLaunchAction>(0) != calibration
+                it.getArgument<QuickLaunchAction>(0) != calibration ||
+                    calibrationAvailable
             }
 
         whenever(quickLaunchResolver.isShownNow(any()))
             .thenAnswer {
-                it.getArgument<QuickLaunchAction>(0) != calibration
+                it.getArgument<QuickLaunchAction>(0) != calibration ||
+                    calibrationAvailable
             }
 
         whenever(quickLaunchResolver.resolveItem(any()))
@@ -471,7 +477,21 @@ internal class MainViewModelTest {
         runCurrent()
 
         assertThat(sut.quickLaunchItems.value.map { it.action })
-            .doesNotContain(calibration)
+            .containsExactly(configButton)
+
+        calibrationAvailable = true
+        changes.value = 1
+        runCurrent()
+
+        assertThat(sut.quickLaunchItems.value.map { it.action })
+            .containsExactly(calibration, configButton).inOrder()
+
+        calibrationAvailable = false
+        changes.value = 2
+        runCurrent()
+
+        assertThat(sut.quickLaunchItems.value.map { it.action })
+            .containsExactly(configButton)
 
         verify(preferences, never())
             .put(eq(StringNonKey.QuickLaunchActions), any<String>())
