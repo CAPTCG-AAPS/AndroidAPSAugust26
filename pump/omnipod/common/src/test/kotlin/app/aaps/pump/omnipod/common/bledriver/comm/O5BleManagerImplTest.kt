@@ -47,7 +47,7 @@ class O5BleManagerImplTest {
 
     private fun newManager() = O5BleManagerImpl(
         aapsLogger, podState, bleConnectionFactory,
-        bleDeviceManager, secureO5RegistrationStorage, p256KeyGenerator, { _, _ -> null }
+        bleDeviceManager, secureO5RegistrationStorage, p256KeyGenerator
     )
 
     private val podAddress = "AA:BB:CC:DD:EE:FF"

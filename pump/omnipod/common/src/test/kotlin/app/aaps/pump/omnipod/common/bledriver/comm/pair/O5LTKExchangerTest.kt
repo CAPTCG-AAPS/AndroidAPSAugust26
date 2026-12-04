@@ -254,7 +254,17 @@ class O5LTKExchangerTest {
         assertThat(error.msg).isEqualTo("Untrusted pod certificate chain")
     }
 
-    private fun simulatePairing(malformedIntermediate: Boolean = false, tamperSignature: Boolean = false, trustPodRoot: Boolean = true) {
+    @Test
+    fun derivesTheExpectedKeyWithoutAConfiguredPodRoot() {
+        simulatePairing(verifyPodCertificate = false, trustPodRoot = false)
+    }
+
+    private fun simulatePairing(
+        malformedIntermediate: Boolean = false,
+        tamperSignature: Boolean = false,
+        trustPodRoot: Boolean = true,
+        verifyPodCertificate: Boolean = true
+    ) {
         val certificates = SyntheticO5PodCertificates()
         val trustedRoot = if (trustPodRoot) certificates.root else SyntheticO5PodCertificates().root
         val certStore = newCertStore(0x10000006L)
@@ -323,7 +333,12 @@ class O5LTKExchangerTest {
             }
         }
 
-        val result = O5LTKExchanger(aapsLogger, msgIO, certStore, myId, podId, O5CertificateChainTrust(setOf(trustedRoot))).o5NegotiateLTK()
+        val exchanger = if (verifyPodCertificate) {
+            O5LTKExchanger(aapsLogger, msgIO, certStore, myId, podId, O5CertificateChainTrust(setOf(trustedRoot)))
+        } else {
+            O5LTKExchanger(aapsLogger, msgIO, certStore, myId, podId)
+        }
+        val result = exchanger.o5NegotiateLTK()
         val controllerPublic = requireNotNull(capturedPdmPublic)
         val sharedSecret = p256KeyGenerator.computeSharedSecret(podPrivate, controllerPublic)
         val (_, expectedLtk) = deriveConfAndLtk(controllerPublic, podPublic, sharedSecret)

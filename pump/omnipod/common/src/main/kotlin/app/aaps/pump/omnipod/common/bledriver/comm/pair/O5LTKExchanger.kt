@@ -35,7 +35,7 @@ class O5LTKExchanger(
     private val certStore: O5CertificateStore,
     private val myId: Id,
     private val podId: Id,
-    private val podTrust: O5PodTrust
+    private val podTrust: O5PodTrust? = null
 ) {
 
     private val podAddress: Id = Id.fromLong(PodScanner.POD_ID_NOT_ACTIVATED)
@@ -234,7 +234,7 @@ class O5LTKExchanger(
         keyExchange.incrementNonce(O5KeyExchange.Direction.READ)
         aapsLogger.debug(LTag.PUMPBTCOMM, "Pod SPS2.1 decrypted: ${podCertDER.size} bytes (pod cert DER, short path)")
 
-        if (O5CertificateStore.extractP256PublicKey(podCertDER) == null) {
+        if (podTrust != null && O5CertificateStore.extractP256PublicKey(podCertDER) == null) {
             throw PairingException("Invalid pod intermediate certificate")
         }
         podIntermediateCertificate = podCertDER
@@ -289,6 +289,8 @@ class O5LTKExchanger(
         if (decrypted.size <= 64) {
             throw PairingException("Pod SPS2 payload too short: ${decrypted.size} bytes (need > 64)")
         }
+        // Production pairing follows the source protocol. Explicit diagnostic callers may verify the pod chain.
+        val trust = podTrust ?: return
         val certLen = decrypted.size - 64
         val podCertDER = decrypted.copyOfRange(0, certLen)
         val podSignature = decrypted.copyOfRange(certLen, decrypted.size)
@@ -297,7 +299,7 @@ class O5LTKExchanger(
             "Pod SPS2 decrypted: ${decrypted.size} bytes (cert_DER=$certLen + sig=${podSignature.size})"
         )
 
-        val podPublicKey = podTrust.signingKey(podIntermediateCertificate, podCertDER)
+        val podPublicKey = trust.signingKey(podIntermediateCertificate, podCertDER)
             ?: throw PairingException("Untrusted pod certificate chain")
         if (!O5CertificateStore.verifySignature(podSignature, keyExchange.buildPodChannelBindingTranscript(), podPublicKey)) {
             throw PairingException("Invalid pod channel-binding signature")

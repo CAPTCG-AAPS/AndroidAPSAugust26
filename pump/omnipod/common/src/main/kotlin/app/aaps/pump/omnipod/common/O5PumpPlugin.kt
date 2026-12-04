@@ -84,9 +84,14 @@ import app.aaps.pump.omnipod.common.queue.command.CommandSuspendDelivery
 import app.aaps.pump.omnipod.common.queue.command.CommandUpdateAlertConfiguration
 import app.aaps.pump.omnipod.common.ui.compose.OmnipodO5ComposeContent
 import app.aaps.pump.omnipod.common.util.mapProfileToBasalProgram
-import dev.zacsweers.metro.Assisted
-import dev.zacsweers.metro.AssistedFactory
-import dev.zacsweers.metro.AssistedInject
+import app.aaps.core.interfaces.di.PumpDriver
+import app.aaps.core.interfaces.plugin.PluginBase
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.IntKey
+import dev.zacsweers.metro.SingleIn
+import dev.zacsweers.metro.binding
 import io.reactivex.rxjava3.core.Completable
 import io.reactivex.rxjava3.core.Single
 import kotlinx.coroutines.CoroutineScope
@@ -127,12 +132,16 @@ import kotlin.math.ceil
  * recoverable instead of silently lost; see [O5PodStateManager]'s class doc for why this
  * doesn't need a Dash-style persisted command ledger to do so.
  */
-class O5PumpPlugin @AssistedInject constructor(
+@ContributesIntoMap(AppScope::class, binding = binding<PluginBase>())
+@PumpDriver
+@IntKey(1085)
+@SingleIn(AppScope::class)
+class O5PumpPlugin @Inject constructor(
     aapsLogger: AAPSLogger,
     override val rh: ResourceHelper,
     preferences: Preferences,
     commandQueue: CommandQueue,
-    @Assisted private val bleManager: O5BleManager,
+    private val bleManager: O5BleManager,
     private val podStateManager: O5PodStateManager,
     private val pumpSync: PumpSync,
     notificationManager: NotificationManager,
@@ -159,11 +168,6 @@ class O5PumpPlugin @AssistedInject constructor(
     ownPreferences = OmnipodBooleanPreferenceKey.entries + OmnipodIntPreferenceKey.entries + DashBooleanPreferenceKey.entries + O5IntentKey.entries,
     aapsLogger, rh, preferences, commandQueue, notificationManager
 ), Pump {
-
-    @AssistedFactory
-    interface Factory {
-        fun create(bleManager: O5BleManager): O5PumpPlugin
-    }
 
     /** Scopes the alert-preference observer started in [onStart]; cancelled in [onStop]. */
     private var scope: CoroutineScope? = null
