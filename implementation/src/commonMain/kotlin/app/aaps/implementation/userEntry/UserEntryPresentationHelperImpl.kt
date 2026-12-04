@@ -162,6 +162,7 @@ class UserEntryPresentationHelperImpl(
         Sources.Objectives          -> IcPluginObjectives
         Sources.Omnipod             -> IcPatchPump
         Sources.OmnipodDash         -> IcPatchPump
+        Sources.Omnipod5         -> IcPatchPump
         Sources.OmnipodEros         -> IcPatchPump
         Sources.Ottai               -> IcPluginSyai
         Sources.Overview            -> Icons.Default.Home
@@ -250,6 +251,7 @@ class UserEntryPresentationHelperImpl(
         Sources.Objectives          -> ElementType.AAPS.color()
         Sources.Omnipod             -> ElementType.PUMP.color()
         Sources.OmnipodDash         -> ElementType.PUMP.color()
+        Sources.Omnipod5         -> ElementType.PUMP.color()
         Sources.OmnipodEros         -> ElementType.PUMP.color()
         Sources.Ottai               -> ElementType.CGM.color()
         Sources.Overview            -> ElementType.AAPS.color()

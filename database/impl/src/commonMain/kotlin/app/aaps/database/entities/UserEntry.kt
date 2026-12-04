@@ -219,6 +219,7 @@ data class UserEntry(
 
         Carelevo,
         Unknown,            //if necessary
+        Omnipod5
         ;
 
         companion object {

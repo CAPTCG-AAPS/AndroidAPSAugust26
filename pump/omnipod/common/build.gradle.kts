@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":pump:common"))
 
     implementation(libs.androidx.webkit)
+    implementation(libs.kotlinx.coroutines.rx3)
     implementation(libs.jetbrains.compose.ui.tooling.preview)
     debugImplementation(libs.jetbrains.compose.ui.tooling)
 

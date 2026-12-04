@@ -86,6 +86,7 @@ enum class Sources {
     Database,           // for PersistenceLayer
 
     Carelevo,
-    Unknown             //if necessary
+    Unknown,             //if necessary
+    Omnipod5
     ;
 }

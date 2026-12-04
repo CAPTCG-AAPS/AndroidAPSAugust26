@@ -311,6 +311,7 @@ class TranslatorImpl internal constructor(
         Sources.Omnipod                            -> TODO()
         Sources.OmnipodEros                        -> TODO()
         Sources.OmnipodDash                        -> TODO()
+        Sources.Omnipod5                        -> "Omnipod 5"
         Sources.MDI                                -> TODO()
         Sources.VirtualPump                        -> TODO()
         Sources.Treatments                         -> TODO()
