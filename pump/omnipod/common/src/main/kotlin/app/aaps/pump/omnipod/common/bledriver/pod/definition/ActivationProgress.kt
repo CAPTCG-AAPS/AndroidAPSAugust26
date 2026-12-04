@@ -3,6 +3,7 @@ package app.aaps.pump.omnipod.common.bledriver.pod.definition
 enum class ActivationProgress {
     NOT_STARTED,
     GOT_POD_VERSION,
+    AID_SETUP,
     SET_UNIQUE_ID,
     PROGRAMMED_LOW_RESERVOIR_ALERTS,
     REPROGRAMMED_LUMP_OF_COAL_ALERT,

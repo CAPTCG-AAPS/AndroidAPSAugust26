@@ -22,5 +22,7 @@ enum class PodStatus(override val value: Byte) : HasValue {
     DEACTIVATED(0x0f.toByte()),
     UNKNOWN(0xff.toByte());
 
+    fun isActivationTimeExceeded(): Boolean = this == LUMP_OF_COAL
+
     fun isRunning(): Boolean = this == RUNNING_ABOVE_MIN_VOLUME || this == RUNNING_BELOW_MIN_VOLUME
 }

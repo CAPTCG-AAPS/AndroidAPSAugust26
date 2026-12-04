@@ -18,5 +18,6 @@ class PodConstants {
 
         // Reservoir units alert threshold
         const val DEFAULT_MAX_RESERVOIR_ALERT_THRESHOLD: Short = 20
+        const val RESERVOIR_PULSES_UNKNOWN: Short = 1023
     }
 }
