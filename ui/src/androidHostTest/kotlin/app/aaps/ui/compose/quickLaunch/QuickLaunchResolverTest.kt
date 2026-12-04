@@ -161,4 +161,17 @@ internal class QuickLaunchResolverTest {
         assertThat(sut.isValid(QuickLaunchAction.Fill)).isFalse()
         assertThat(sut.isValid(QuickLaunchAction.BatteryChange)).isTrue()
     }
+
+    @Test
+    fun `static shortcut availability follows current configuration`() {
+        whenever(elementAvailability.isAvailable(ElementType.CALIBRATION))
+            .thenReturn(false)
+
+        assertThat(sut.isValid(QuickLaunchAction.Calibration)).isFalse()
+
+        whenever(elementAvailability.isAvailable(ElementType.CALIBRATION))
+            .thenReturn(true)
+
+        assertThat(sut.isValid(QuickLaunchAction.Calibration)).isTrue()
+    }
 }

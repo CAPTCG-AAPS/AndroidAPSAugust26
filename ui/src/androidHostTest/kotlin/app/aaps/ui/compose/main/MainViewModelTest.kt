@@ -430,4 +430,50 @@ internal class MainViewModelTest {
         verify(rxBus, times(2)).send(sent.capture())
         assertThat((sent.lastValue as EventShowDialog.Ok).message).isEqualTo("The pump cannot take it")
     }
+
+    @Test
+    fun `unavailable calibration shortcut remains saved`() = runTest {
+        val calibration = QuickLaunchAction.Calibration
+        val configButton = QuickLaunchAction.QuickLaunchConfig
+
+        val json = QuickLaunchSerializer.toJson(
+            listOf(calibration, configButton)
+        )
+
+        whenever(preferences.observe(StringNonKey.QuickLaunchActions))
+            .thenReturn(MutableStateFlow(json))
+
+        whenever(quickLaunchResolver.isValid(any()))
+            .thenAnswer {
+                it.getArgument<QuickLaunchAction>(0) != calibration
+            }
+
+        whenever(quickLaunchResolver.isShownNow(any()))
+            .thenAnswer {
+                it.getArgument<QuickLaunchAction>(0) != calibration
+            }
+
+        whenever(quickLaunchResolver.resolveItem(any()))
+            .thenAnswer {
+                ResolvedQuickLaunchItem(
+                    action = it.getArgument(0),
+                    label = "item",
+                    icon = Icons.Default.Add
+                )
+            }
+
+        sut = buildSut()
+
+        backgroundScope.launch {
+            sut.quickLaunchItems.collect {}
+        }
+
+        runCurrent()
+
+        assertThat(sut.quickLaunchItems.value.map { it.action })
+            .doesNotContain(calibration)
+
+        verify(preferences, never())
+            .put(eq(StringNonKey.QuickLaunchActions), any<String>())
+    }
 }
