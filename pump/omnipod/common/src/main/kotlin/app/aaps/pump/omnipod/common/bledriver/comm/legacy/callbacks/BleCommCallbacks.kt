@@ -32,6 +32,17 @@ class BleCommCallbacks(
     private var connected: CountDownLatch = CountDownLatch(1)
         @Synchronized get
         @Synchronized set
+    @Volatile private var mtuChanged = CountDownLatch(1)
+    @Volatile private var negotiatedMtu: Int? = null
+
+    fun beginMtuRequest() {
+        negotiatedMtu = null
+        mtuChanged = CountDownLatch(1)
+    }
+
+    fun awaitMtu(timeoutMs: Long): Int? =
+        if (mtuChanged.await(timeoutMs, TimeUnit.MILLISECONDS)) negotiatedMtu else null
+
     private val writeQueue: BlockingQueue<WriteConfirmation> = LinkedBlockingQueue()
 
     override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
@@ -149,6 +160,8 @@ class BleCommCallbacks(
 
     override fun onMtuChanged(gatt: BluetoothGatt?, mtu: Int, status: Int) {
         super.onMtuChanged(gatt, mtu, status)
+        negotiatedMtu = mtu.takeIf { status == BluetoothGatt.GATT_SUCCESS }
+        mtuChanged.countDown()
         aapsLogger.debug(
             LTag.PUMPBTCOMM,
             "onMtuChanged with MTU/status: $mtu/$status "

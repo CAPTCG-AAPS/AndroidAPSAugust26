@@ -34,7 +34,9 @@ class CmdBleIO(
         return incomingPackets.peek()
     }
 
-    override fun hello() = sendAndConfirmPacket(BleCommandHello(OmnipodDashBleManagerImpl.CONTROLLER_ID).data)
+    override fun hello() = hello(OmnipodDashBleManagerImpl.CONTROLLER_ID)
+
+    fun hello(controllerId: Int) = sendAndConfirmPacket(BleCommandHello(controllerId).data)
 
     override fun expectCommandType(expected: BleCommand, timeoutMs: Long): BleConfirmResult {
         return receivePacket(timeoutMs)?.let {

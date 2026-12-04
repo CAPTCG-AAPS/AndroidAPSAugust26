@@ -11,7 +11,6 @@ import app.aaps.core.data.configuration.Constants
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
-import app.aaps.core.utils.toHex
 import app.aaps.pump.omnipod.common.bledriver.comm.Ids
 import app.aaps.pump.omnipod.common.bledriver.comm.endecrypt.EnDecrypt
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.ConnectException
@@ -23,6 +22,7 @@ import app.aaps.pump.omnipod.common.bledriver.comm.legacy.io.CmdBleIO
 import app.aaps.pump.omnipod.common.bledriver.comm.legacy.io.DataBleIO
 import app.aaps.pump.omnipod.common.bledriver.comm.legacy.io.IncomingPackets
 import app.aaps.pump.omnipod.common.bledriver.comm.message.MessageIO
+import app.aaps.pump.omnipod.common.bledriver.comm.message.MessagePacket
 import app.aaps.pump.omnipod.common.bledriver.comm.session.Connected
 import app.aaps.pump.omnipod.common.bledriver.comm.session.ConnectionState
 import app.aaps.pump.omnipod.common.bledriver.comm.session.ConnectionWaitCondition
@@ -43,6 +43,7 @@ abstract class SharedBleConnection(
 ) : BleConnection, DisconnectHandler {
 
     protected abstract val connectionName: String
+    protected open val dataCharacteristicType = CharacteristicType.DATA
     protected val incomingPackets = IncomingPackets()
     protected val bleCommCallbacks by lazy { BleCommCallbacks(aapsLogger, incomingPackets, this) }
     protected var gattConnection: BluetoothGatt? = null
@@ -59,13 +60,14 @@ abstract class SharedBleConnection(
     protected abstract fun updateConnectionState(state: LifecycleState)
     protected abstract fun connectGatt(): BluetoothGatt?
     protected open fun prepareGatt(gatt: BluetoothGatt) = Unit
+    protected open fun parsePacket(bytes: ByteArray): MessagePacket = MessagePacket.parse(bytes)
     protected abstract fun hello(cmdBleIO: CmdBleIO)
     protected abstract fun createSession(messageIO: MessageIO, ids: Ids, keys: SessionKeys, enDecrypt: EnDecrypt): Session
     protected open fun discoverServices(
         gatt: BluetoothGatt,
         connectionWaitCond: ConnectionWaitCondition
     ): Map<CharacteristicType, BluetoothGattCharacteristic> =
-        ServiceDiscoverer(aapsLogger, gatt, bleCommCallbacks, this).discoverServices(connectionWaitCond)
+        ServiceDiscoverer(aapsLogger, gatt, bleCommCallbacks, this, dataCharacteristicType).discoverServices(connectionWaitCond)
 
     protected open fun createMessageIO(
         gatt: BluetoothGatt,
@@ -80,10 +82,10 @@ abstract class SharedBleConnection(
         )
         val dataBleIO = DataBleIO(
             aapsLogger,
-            discovered.getValue(CharacteristicType.DATA),
+            discovered.getValue(dataCharacteristicType),
             incomingPackets.dataQueue,
             gatt,
-            bleCommCallbacks
+            bleCommCallbacks, dataCharacteristicType
         )
         return cmdBleIO to dataBleIO
     }
@@ -121,7 +123,7 @@ abstract class SharedBleConnection(
         val discovered = discoverServices(gatt, connectionWaitCond)
         prepareGatt(gatt)
         val (cmdBleIO, dataBleIO) = createMessageIO(gatt, discovered)
-        msgIO = MessageIO(aapsLogger, cmdBleIO, dataBleIO)
+        msgIO = MessageIO(aapsLogger, cmdBleIO, dataBleIO, ::parsePacket)
         hello(cmdBleIO)
         cmdBleIO.readyToRead()
         dataBleIO.readyToRead()
@@ -183,7 +185,6 @@ abstract class SharedBleConnection(
 
             is SessionKeys                         -> {
                 if (config.DEBUG) {
-                    aapsLogger.info(LTag.PUMPCOMM, "CK: ${keys.ck.toHex()}")
                     aapsLogger.info(LTag.PUMPCOMM, "msgSequenceNumber: ${keys.msgSequenceNumber}")
                     aapsLogger.info(LTag.PUMPCOMM, "Nonce: ${keys.nonce}")
                 }

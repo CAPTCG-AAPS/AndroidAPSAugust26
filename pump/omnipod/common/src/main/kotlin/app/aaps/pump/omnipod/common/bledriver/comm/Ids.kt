@@ -3,13 +3,13 @@ package app.aaps.pump.omnipod.common.bledriver.comm
 import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.scan.PodScanner
 import app.aaps.pump.omnipod.common.bledriver.pod.state.OmnipodDashPodStateManager
 
-class Ids(podState: OmnipodDashPodStateManager) {
+class Ids(val myId: Id, val podId: Id) {
 
-    val myId = Id.fromInt(OmnipodDashBleManagerImpl.CONTROLLER_ID)
-    private val uniqueId = podState.uniqueId
-    val podId = uniqueId?.let(Id::fromLong)
-        ?: myId.increment() // pod not activated
-
+    constructor(podState: OmnipodDashPodStateManager) : this(
+        Id.fromInt(OmnipodDashBleManagerImpl.CONTROLLER_ID),
+        podState.uniqueId?.let(Id::fromLong)
+            ?: Id.fromInt(OmnipodDashBleManagerImpl.CONTROLLER_ID).increment()
+    )
     companion object {
 
         fun notActivated(): Id {

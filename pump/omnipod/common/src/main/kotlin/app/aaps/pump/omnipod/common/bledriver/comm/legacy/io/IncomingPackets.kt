@@ -11,7 +11,7 @@ class IncomingPackets {
 
     fun byCharacteristicType(char: CharacteristicType): BlockingQueue<ByteArray> {
         return when (char) {
-            CharacteristicType.DATA -> dataQueue
+            CharacteristicType.DATA, CharacteristicType.O5_DATA -> dataQueue
             CharacteristicType.CMD  -> cmdQueue
         }
     }

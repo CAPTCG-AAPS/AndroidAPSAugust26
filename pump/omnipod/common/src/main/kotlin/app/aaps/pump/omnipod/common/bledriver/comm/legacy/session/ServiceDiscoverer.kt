@@ -18,7 +18,8 @@ class ServiceDiscoverer(
     private val logger: AAPSLogger,
     private val gatt: BluetoothGatt,
     private val bleCallbacks: BleCommCallbacks,
-    private val connection: BleConnection
+    private val connection: BleConnection,
+    private val dataType: CharacteristicType = CharacteristicType.DATA
 ) {
 
     /**
@@ -55,11 +56,11 @@ class ServiceDiscoverer(
             }
         val cmdChar = service.getCharacteristic(CharacteristicType.CMD.uuid)
             ?: throw ConnectException("Characteristic not found: ${CharacteristicType.CMD.value}")
-        val dataChar = service.getCharacteristic(CharacteristicType.DATA.uuid)
-            ?: throw ConnectException("Characteristic not found: ${CharacteristicType.DATA.value}")
+        val dataChar = service.getCharacteristic(dataType.uuid)
+            ?: throw ConnectException("Characteristic not found: ${dataType.value}")
         return mapOf(
             CharacteristicType.CMD to cmdChar,
-            CharacteristicType.DATA to dataChar
+            dataType to dataChar
         )
     }
 

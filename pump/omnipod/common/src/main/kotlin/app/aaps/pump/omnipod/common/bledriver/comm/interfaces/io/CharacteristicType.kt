@@ -4,7 +4,8 @@ import java.math.BigInteger
 import java.util.UUID
 
 enum class CharacteristicType(val value: String) {
-    CMD("1a7e2441-e3ed-4464-8b7e-751e03d0dc5f"), DATA("1a7e2442-e3ed-4464-8b7e-751e03d0dc5f");
+    CMD("1a7e2441-e3ed-4464-8b7e-751e03d0dc5f"), DATA("1a7e2442-e3ed-4464-8b7e-751e03d0dc5f"),
+    O5_DATA("1a7e2443-e3ed-4464-8b7e-751e03d0dc5f");
 
     val uuid: UUID
         get() = UUID(
