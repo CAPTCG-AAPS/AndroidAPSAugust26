@@ -6,6 +6,7 @@ import app.aaps.core.utils.toHex
 import app.aaps.pump.omnipod.common.bledriver.comm.Ids
 import app.aaps.pump.omnipod.common.bledriver.comm.endecrypt.EnDecrypt
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.CouldNotParseResponseException
+import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.MessageIOException
 import app.aaps.pump.omnipod.common.bledriver.comm.message.MessageIO
 import app.aaps.pump.omnipod.common.bledriver.comm.message.MessagePacket
 import app.aaps.pump.omnipod.common.bledriver.comm.message.MessageSendErrorConfirming
@@ -115,7 +116,7 @@ class Session(
 
         if (commandSigner != null) validateOmnipod5Response(data, lastCommandSequence)
         val payload = data.copyOfRange(6, data.size - 2)
-        return ResponseUtil.parseResponse(payload)
+        return ResponseUtil.parseResponse(payload, omnipod5 = commandSigner != null)
     }
 
     private fun getAck(response: MessagePacket): MessagePacket {
@@ -155,6 +156,45 @@ class Session(
         val signature = signer.signRaw(encrypted.asByteArray())
         require(signature.size == 64) { "Invalid Omnipod 5 command signature length" }
         return encrypted.copy(signatureData = signature)
+    }
+
+    fun sendAidSetupCommand(payload: ByteArray, expectedResponsePrefix: String): ByteArray {
+        check(commandSigner != null) { "AID setup requires an Omnipod 5 session" }
+        sessionKeys.msgSequenceNumber++
+        val packet = enDecrypt.encrypt(
+            MessagePacket(
+                type = MessageType.ENCRYPTED,
+                source = ids.myId,
+                destination = ids.podId,
+                payload = payload,
+                sequenceNumber = sessionKeys.msgSequenceNumber,
+                eqos = 1
+            )
+        )
+        var sent = false
+        repeat(MAX_TRIES + 1) {
+            if (!sent) {
+                when (msgIO.sendMessage(packet)) {
+                    is MessageSendSuccess -> sent = true
+                    is MessageSendErrorConfirming -> throw MessageIOException("The pod did not confirm the AID setup command")
+                    is MessageSendErrorSending -> Unit
+                }
+            }
+        }
+        if (!sent) throw MessageIOException("Could not send the AID setup command")
+
+        val response = (0..MAX_TRIES).firstNotNullOfOrNull { msgIO.receiveMessage() }
+            ?: throw MessageIOException("Could not read the AID setup response")
+        val decrypted = enDecrypt.decrypt(response).payload
+        sessionKeys.msgSequenceNumber++
+        if (msgIO.sendMessage(getAck(response)) !is MessageSendSuccess) {
+            throw MessageIOException("Could not ACK the AID setup response")
+        }
+        val prefix = expectedResponsePrefix.toByteArray(Charsets.US_ASCII)
+        if (!decrypted.take(prefix.size).toByteArray().contentEquals(prefix)) {
+            throw MessageIOException("Unexpected Omnipod 5 AID setup response")
+        }
+        return decrypted.copyOfRange(prefix.size, decrypted.size)
     }
 
     companion object {
