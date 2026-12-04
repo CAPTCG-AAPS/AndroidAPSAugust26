@@ -75,7 +75,7 @@ class SecureO5RegistrationStorage @Inject constructor(
      * and safe for the very small number of entries (realistically 1) this ever holds.
      */
     @Synchronized
-    fun persistEntry(data: O5RegistrationData, source: O5RegistrationData.O5RegistrationSource) {
+    fun persistEntry(data: O5RegistrationData, source: O5RegistrationData.O5RegistrationSource): Boolean {
         try {
             val current = loadPersistedEntriesOnly().filterNot { it.controllerId == data.controllerId }
             val updated = current + PersistedEntry(
@@ -88,8 +88,10 @@ class SecureO5RegistrationStorage @Inject constructor(
             )
             saveEntries(updated)
             logger.debug(LTag.PUMPCOMM, "Persisted O5 registration entry for controller 0x%08X".format(data.controllerId))
+            return true
         } catch (ex: Exception) {
             logger.error(LTag.PUMPCOMM, "Failed to encrypt/persist O5 registration data", ex)
+            return false
         }
     }
 
@@ -97,12 +99,14 @@ class SecureO5RegistrationStorage @Inject constructor(
      *  affect the in-memory registry - call [O5RegistrationData.remove] separately if the
      *  entry should also stop being usable immediately, not just on next restart. */
     @Synchronized
-    fun removeEntry(controllerId: Long) {
+    fun removeEntry(controllerId: Long): Boolean {
         try {
             val current = loadPersistedEntriesOnly().filterNot { it.controllerId == controllerId }
             saveEntries(current)
+            return true
         } catch (ex: Exception) {
             logger.error(LTag.PUMPCOMM, "Failed to remove persisted O5 registration entry", ex)
+            return false
         }
     }
 

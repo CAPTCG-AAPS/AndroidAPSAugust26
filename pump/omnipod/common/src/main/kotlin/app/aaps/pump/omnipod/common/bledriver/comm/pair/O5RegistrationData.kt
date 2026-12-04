@@ -145,6 +145,12 @@ data class O5RegistrationData(
          * credential.
          */
         fun installFromText(text: String, source: O5RegistrationSource): Long? {
+            val data = parseFromText(text) ?: return null
+            install(data, source)
+            return data.controllerId
+        }
+
+        fun parseFromText(text: String): O5RegistrationData? {
             val trimmed = text.trim()
             if (trimmed.isEmpty()) return null
             return if (trimmed.startsWith("{")) {
@@ -154,26 +160,20 @@ data class O5RegistrationData(
                     return null
                 }
                 val map = REQUIRED_JSON_KEYS.associateWith { key -> json.optString(key, null) }
-                val data = fromJsonMap(map) ?: return null
-                install(data, source)
-                data.controllerId
+                fromJsonMap(map)
             } else {
                 val parts = trimmed.split("|")
                 if (parts.size != 5) return null
                 val controllerId = parts[0].toLongOrNull() ?: return null
                 val privateKeyHex = base64ToHexOrNull(parts[1]) ?: return null
                 val publicKeyHex = base64ToHexOrNull(parts[2]) ?: return null
-                install(
-                    O5RegistrationData(
+                O5RegistrationData(
                         controllerId = controllerId,
                         privateKeyHex = privateKeyHex,
                         publicKeyHex = publicKeyHex,
                         intermediateCABase64 = parts[3],
                         tlsCertificateBase64 = parts[4]
-                    ),
-                    source
                 )
-                controllerId
             }
         }
 

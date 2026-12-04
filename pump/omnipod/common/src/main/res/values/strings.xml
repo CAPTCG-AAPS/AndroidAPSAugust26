@@ -218,4 +218,5 @@
     <string name="omnipod_5_name">Omnipod 5</string>
     <string name="omnipod_5_name_short">O5</string>
     <string name="omnipod_5_pump_description">Omnipod 5 patch pump, running as a manual pod under AAPS\'s control.</string>
+    <string name="omnipod_5_certificate_store">Certificate store</string>
 </resources>

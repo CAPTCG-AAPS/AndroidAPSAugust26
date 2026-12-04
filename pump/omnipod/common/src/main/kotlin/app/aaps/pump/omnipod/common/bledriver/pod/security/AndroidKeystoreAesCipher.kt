@@ -8,7 +8,10 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 
 /** Encrypts and authenticates persisted Omnipod 5 registration payloads. */
 interface O5RegistrationCipher {
@@ -17,6 +20,8 @@ interface O5RegistrationCipher {
 }
 
 /** Uses an Android Keystore AES key and a fresh provider-generated IV for each write. */
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
 class AndroidKeystoreAesCipher @Inject constructor() : O5RegistrationCipher {
 
     private val keyAlias: String = DEFAULT_KEY_ALIAS

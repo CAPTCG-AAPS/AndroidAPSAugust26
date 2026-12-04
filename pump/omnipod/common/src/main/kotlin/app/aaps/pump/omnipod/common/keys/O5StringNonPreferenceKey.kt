@@ -16,5 +16,6 @@ enum class O5StringNonPreferenceKey(
     /** Holds Keystore-encrypted O5 registration (credential) data - never exported, since
      *  unlike pod connection state, this contains actual key material. */
     RegistrationData("AAPS.Omnipod5.registration_data_encrypted", "", exportable = false),
+    CredentialClaimDeviceId("AAPS.Omnipod5.credential_claim_device_id", "", exportable = false),
 
 }
