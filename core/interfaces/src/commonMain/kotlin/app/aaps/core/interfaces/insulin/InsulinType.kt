@@ -5,7 +5,7 @@ import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.keys.interfaces.TextRef
 
-enum class InsulinType(val value: Int, val insulinEndTime: Long, val insulinPeakTime: Long, val label: TextRef, val comment: TextRef) {
+enum class InsulinType(val value: Int, val insulinEndTime: Long, val insulinPeakTime: Long, val label: TextRef, val comment: TextRef, val isInhaled: Boolean = false) {
     UNKNOWN(-1, 0, 0, InterfacesStrings.unknown, InterfacesStrings.unknown),
 
     // int FAST_ACTING_INSULIN = 0; // old model no longer available
@@ -13,7 +13,8 @@ enum class InsulinType(val value: Int, val insulinEndTime: Long, val insulinPeak
     OREF_RAPID_ACTING(2, 8 * 3600 * 1000, 75 * 60000, InterfacesStrings.rapid_acting_oref, InterfacesStrings.fast_acting_insulin_comment),
     OREF_ULTRA_RAPID_ACTING(3, 8 * 3600 * 1000, 55 * 60000, InterfacesStrings.ultra_rapid_oref, InterfacesStrings.ultra_fast_acting_insulin_comment),
     OREF_FREE_PEAK(4, 8 * 3600 * 1000, 50 * 60000, InterfacesStrings.free_peak_oref, InterfacesStrings.insulin_peak_time),
-    OREF_LYUMJEV(5, 8 * 3600 * 1000, 45 * 60000, InterfacesStrings.lyumjev, InterfacesStrings.lyumjev);
+    OREF_LYUMJEV(5, 8 * 3600 * 1000, 45 * 60000, InterfacesStrings.lyumjev, InterfacesStrings.lyumjev),
+    OREF_INHALED_AFREZZA(6, 16_200_000L, 3_300_000L, InterfacesStrings.inhaled_afrezza, InterfacesStrings.inhaled_afrezza_comment, isInhaled = true);
 
     /** The peak in minutes, as `ICfg.peak` gives it. */
     val peakMinutes: Int
@@ -25,12 +26,18 @@ enum class InsulinType(val value: Int, val insulinEndTime: Long, val insulinPeak
      * There is no variant without [rh] on purpose. One that took the enum name as the label existed, and the
      * Nightscout fallback stamped records with it, so users saw "OREF_RAPID_ACTING" as their insulin (#5625).
      */
-    fun getICfg(rh: TextResolver): ICfg = ICfg(rh.gs(this.label), insulinEndTime, insulinPeakTime, 1.0)
+    fun getICfg(rh: TextResolver): ICfg = ICfg(rh.gs(this.label), insulinEndTime, insulinPeakTime, 1.0, isInhaled)
 
     companion object {
 
         private val map = entries.associateBy(InsulinType::value)
         fun fromInt(type: Int) = map[type] ?: OREF_RAPID_ACTING
-        fun fromPeak(insulinPeakTime: Long) = entries.firstOrNull { it.insulinPeakTime == insulinPeakTime } ?: OREF_FREE_PEAK
+        fun fromPeak(insulinPeakTime: Long) = entries.firstOrNull { !it.isInhaled && it.insulinPeakTime == insulinPeakTime } ?: OREF_FREE_PEAK
+
+        fun fromICfg(config: ICfg): InsulinType =
+            if (config.isInhaled) OREF_INHALED_AFREZZA else fromPeak(config.insulinPeakTime)
+
+        fun isLegacyInhaled(label: String): Boolean =
+            label.contains("Afrezza", ignoreCase = true)
     }
 }

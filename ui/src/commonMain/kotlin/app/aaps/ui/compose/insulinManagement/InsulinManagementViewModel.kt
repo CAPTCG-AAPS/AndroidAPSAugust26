@@ -130,7 +130,7 @@ class InsulinManagementViewModel(
             val currentIndex = (if (reload) insulinManager.insulinIndex(activeICfg) else targetIndex ?: uiState.value.currentCardIndex)
                 .coerceIn(0, (insulins.size - 1).coerceAtLeast(0))
             val currentICfg = insulins.getOrNull(currentIndex)
-            val template = currentICfg?.let { cfg -> InsulinType.fromPeak(cfg.insulinPeakTime) }
+            val template = currentICfg?.let { cfg -> InsulinType.fromICfg(cfg) }
             val defaultNickname = template?.let { rh.gs(it.label) } ?: ""
             val editorNickname = currentICfg?.insulinNickname?.takeIf { it.isNotBlank() } ?: defaultNickname
             val autoNameEnabled = editorNickname == defaultNickname || autoName
@@ -265,7 +265,7 @@ class InsulinManagementViewModel(
     private fun applyCardSwitch(index: Int) {
         val insulins = uiState.value.insulins
         val iCfg = insulins.getOrNull(index) ?: return
-        val editorTemplate = InsulinType.fromPeak(iCfg.insulinPeakTime)
+        val editorTemplate = InsulinType.fromICfg(iCfg)
         val editorNickname = iCfg.insulinNickname.takeIf { it.isNotBlank() } ?: rh.gs(editorTemplate.label)
         val defaultNickname = rh.gs(editorTemplate.label)
         val autoNameEnabled = editorNickname == defaultNickname
@@ -354,7 +354,8 @@ class InsulinManagementViewModel(
     }
 
     fun updateEditorPeak(peakMinutes: Int) {
-        val editorTemplate = InsulinType.fromPeak(peakMinutes.toLong() * 60_000L)
+        val editorTemplate = uiState.value.editorTemplate?.takeIf { it.isInhaled }
+            ?: InsulinType.fromPeak(peakMinutes.toLong() * 60_000L)
         _uiState.update {
             it.copy(
                 editorTemplate = editorTemplate,
@@ -375,6 +376,7 @@ class InsulinManagementViewModel(
             it.copy(
                 editorTemplate = preset,
                 editorPeakMinutes = preset.peakMinutes,
+                editorDiaHours = if (preset.isInhaled) preset.getICfg(rh).dia else it.editorDiaHours,
                 editorNickname = rh.gs(preset.label),
                 autoNameEnabled = true
             )
@@ -401,18 +403,19 @@ class InsulinManagementViewModel(
             insulinLabel = "", // the manager builds the label
             insulinEndTime = 0,
             insulinPeakTime = 0,
-            concentration = state.editorConcentration.value
+            concentration = state.editorConcentration.value,
+            isInhaled = state.editorTemplate?.isInhaled == true
         )
         editedICfg.insulinNickname = nickname
         editedICfg.setDia(state.editorDiaHours)
         editedICfg.setPeak(state.editorPeakMinutes)
 
         // Validation
-        if (editedICfg.dia !in hardLimits.diaRange()) {
+        if (editedICfg.dia !in diaRange()) {
             showSnackbar(rh.gs(InterfacesStrings.value_out_of_hard_limits, rh.gs(CoreUiStrings.insulin_dia), editedICfg.dia))
             return false
         }
-        if (editedICfg.peak !in hardLimits.peakRange()) {
+        if (editedICfg.peak.toDouble() !in peakRange()) {
             showSnackbar(rh.gs(InterfacesStrings.value_out_of_hard_limits, rh.gs(CoreUiStrings.insulin_peak), editedICfg.peak.toDouble()))
             return false
         }
@@ -494,7 +497,7 @@ class InsulinManagementViewModel(
         appScope.launch {
             try {
                 val state = uiState.value
-                val iCfg = state.insulins.getOrNull(state.currentCardIndex) ?: return@launch
+                val iCfg = state.insulins.getOrNull(state.currentCardIndex)?.takeUnless { it.isInhaled } ?: return@launch
                 val label = rh.gs(CoreUiStrings.activate_insulin)
                 when (val prepared = batchExecutor.prepare(listOf(BatchAction.InsulinActivate(iCfg)), Sources.Insulin, label)) {
                     is ActionProgress.Prepared -> _sideEffect.emit(SideEffect.ShowConfirmation(prepared.id, prepared.lines))
@@ -538,7 +541,8 @@ class InsulinManagementViewModel(
             insulinLabel = state.editorNickname,
             insulinEndTime = 0,
             insulinPeakTime = 0,
-            concentration = state.editorConcentration.value
+            concentration = state.editorConcentration.value,
+            isInhaled = state.editorTemplate?.isInhaled == true
         )
         iCfg.insulinNickname = state.editorNickname
         iCfg.setDia(state.editorDiaHours)
@@ -556,7 +560,7 @@ class InsulinManagementViewModel(
     val concentrationEnabled: Boolean
         get() = preferences.get(BooleanKey.GeneralInsulinConcentration)
 
-    fun diaRange(): ClosedFloatingPointRange<Double> = hardLimits.diaRange()
+    fun diaRange(): ClosedFloatingPointRange<Double> = if (uiState.value.editorTemplate?.isInhaled == true) hardLimits.diaInhaledRange() else hardLimits.diaRange()
     /** Peak limits as a Double range, because the sliders work with Double. */
-    fun peakRange(): ClosedFloatingPointRange<Double> = hardLimits.peakRange().let { it.first.toDouble()..it.last.toDouble() }
+    fun peakRange(): ClosedFloatingPointRange<Double> = (if (uiState.value.editorTemplate?.isInhaled == true) hardLimits.peakInhaledRange() else hardLimits.peakRange()).let { it.first.toDouble()..it.last.toDouble() }
 }

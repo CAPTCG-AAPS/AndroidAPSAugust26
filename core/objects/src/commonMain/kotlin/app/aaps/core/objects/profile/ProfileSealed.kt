@@ -194,7 +194,8 @@ sealed class ProfileSealed(
         }
         iCfg?.let {
             // Todo, add check for peak and concentration, (or delegate iCfg validity check to insulinPlugin which will have this function)
-            if (it.dia !in hardLimits.diaRange()) {
+            val diaRange = if (it.isInhaled) hardLimits.diaInhaledRange() else hardLimits.diaRange()
+            if (it.dia !in diaRange) {
                 validityCheck.isValid = false
                 validityCheck.reasons.add(rh.gs(InterfacesStrings.value_out_of_hard_limits, rh.gs(InterfacesStrings.profile_dia), it.dia))
             }

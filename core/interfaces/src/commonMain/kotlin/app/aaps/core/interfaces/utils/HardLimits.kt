@@ -41,6 +41,8 @@ interface HardLimits {
             AgeType.PREGNANT to 5.0..10.0
         )
         val LIMIT_PEAK = 35..120 // min
+        val LIMIT_DIA_INHALED = 3.0..5.0
+        val LIMIT_PEAK_INHALED = 30..75
         val LIMIT_IC = mapOf(
             AgeType.CHILD to 2.0..100.0,
             AgeType.TEENAGE to 2.0..100.0,
@@ -85,6 +87,8 @@ interface HardLimits {
     fun maxBasal(): Double
     fun diaRange(): ClosedFloatingPointRange<Double>
     fun peakRange(): IntRange
+    fun diaInhaledRange(): ClosedFloatingPointRange<Double> = LIMIT_DIA_INHALED
+    fun peakInhaledRange(): IntRange = LIMIT_PEAK_INHALED
     fun icRange(): ClosedFloatingPointRange<Double>
 
     // safety checks

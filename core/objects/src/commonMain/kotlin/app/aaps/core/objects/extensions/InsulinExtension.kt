@@ -1,6 +1,8 @@
 package app.aaps.core.objects.extensions
 
 import app.aaps.core.data.model.ICfg
+import app.aaps.core.interfaces.insulin.InsulinType
+import app.aaps.core.utils.lenientBooleanOrNull
 import app.aaps.core.utils.lenientDouble
 import app.aaps.core.utils.lenientLong
 import app.aaps.core.utils.lenientString
@@ -15,6 +17,7 @@ fun ICfg.toJsonObject(): JsonObject = buildJsonObject {
     put("insulinPeakTime", insulinPeakTime)
     put("concentration", JsonPrimitive(concentration))
     put("insulinNickname", insulinNickname)
+    put("isInhaled", isInhaled)
 }
 
 /**
@@ -31,7 +34,10 @@ fun ICfg.Companion.fromJsonObject(json: JsonObject): ICfg {
         insulinLabel = json.lenientString("insulinLabel"),
         insulinEndTime = json.lenientLong("insulinEndTime"),
         insulinPeakTime = json.lenientLong("insulinPeakTime"),
-        concentration = json.lenientDouble("concentration", 1.0)
+        concentration = json.lenientDouble("concentration", 1.0),
+        isInhaled = json.lenientBooleanOrNull("isInhaled") ?: InsulinType.isLegacyInhaled(
+            json.lenientString("insulinLabel")
+        )
     )
 
     icfg.insulinNickname = json.lenientString("insulinNickname")

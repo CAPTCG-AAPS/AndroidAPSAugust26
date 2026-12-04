@@ -471,7 +471,7 @@ fun InsulinManagementScreen(
                     // "unresolved/no active profile" and must never light the FAB), the selected insulin is not
                     // already the active one (re-activating it is a no-op), and its concentration matches the
                     // running concentration (changing concentration is a physical change, not settable here).
-                    if (editingEnabled && !isCurrentActive && activeConcentration != null && currentIcfgConcentration == activeConcentration)
+                    if (editingEnabled && !isCurrentActive && stored?.isInhaled == false && activeConcentration != null && currentIcfgConcentration == activeConcentration)
                     // Activate FAB
                         AapsFab(
                             onClick = {

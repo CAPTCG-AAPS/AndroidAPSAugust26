@@ -24,7 +24,8 @@ data class ICfg(
     /**
      * Insulin concentration (0.2 for U20, 2.0 for U200 insulin)
      */
-    var concentration: Double = 1.0
+    var concentration: Double = 1.0,
+    val isInhaled: Boolean = false
 ) {
 
     constructor(insulinLabel: String, peak: Int, dia: Double, concentration: Double)
@@ -41,7 +42,7 @@ data class ICfg(
                 return false
             if (insulinPeakTime != iCfg.insulinPeakTime)
                 return false
-            if (concentration != iCfg.concentration)
+            if (concentration != iCfg.concentration || isInhaled != iCfg.isInhaled)
                 return false
             return true
         }
@@ -57,7 +58,8 @@ data class ICfg(
         iCfg != null &&
             insulinEndTime == iCfg.insulinEndTime &&
             insulinPeakTime == iCfg.insulinPeakTime &&
-            concentration == iCfg.concentration
+            concentration == iCfg.concentration &&
+            isInhaled == iCfg.isInhaled
 
     /**
      * DIA (insulinEndTime) in hours rounded to 1 decimal place
@@ -106,7 +108,7 @@ data class ICfg(
     /**
      * deepClone is only used in insulin editor
      */
-    fun deepClone(): ICfg = ICfg(insulinLabel, insulinEndTime, insulinPeakTime, concentration).also { it.insulinNickname = insulinNickname }
+    fun deepClone(): ICfg = copy().also { it.insulinNickname = insulinNickname }
 
     fun iobCalcForTreatment(bolus: BS, time: Long): Iob {
         devAssert(insulinEndTime != 0L)
@@ -122,7 +124,8 @@ data class ICfg(
             // loop into overdelivery. These bounds are MATH-validity floors only, NOT the medical limits
             // (which are enforced upstream): legitimate peaks below HardLimits.LIMIT_PEAK (e.g. 30 min) and
             // any dia >= MIN_DIA are preserved unchanged; only degenerate values are sanitized.
-            val td = (dia * 60).coerceAtLeast(MIN_DIA_MINUTES)
+            val diaFloor = if (isInhaled && insulinEndTime > 0) MIN_INHALED_DIA_MINUTES else MIN_DIA_MINUTES
+            val td = (dia * 60).coerceAtLeast(diaFloor)
             val tp = peak.toDouble().coerceIn(MIN_PEAK_MINUTES, td / 2.0 - 1.0)
             // force the IOB to 0 if over DIA hours have passed
             if (t < td) {
@@ -140,6 +143,7 @@ data class ICfg(
 
         // Math-validity floors for iobCalcForTreatment. They only engage for corrupt/degenerate iCfg
         // and are no-ops for real configs; they are NOT the medical HardLimits.
+        private const val MIN_INHALED_DIA_MINUTES = 30.0
         private const val MIN_DIA_MINUTES = 300.0 // 5 h (mirrors HardLimits.MIN_DIA); floors corrupt/sentinel DIA <= 0
         private const val MIN_PEAK_MINUTES = 1.0  // just keeps tp > 0; real peaks (incl. sub-MIN_PEAK like 30 min) pass through
     }

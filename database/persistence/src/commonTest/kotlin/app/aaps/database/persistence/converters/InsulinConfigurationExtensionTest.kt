@@ -47,7 +47,8 @@ class InsulinConfigurationExtensionTest {
             insulinLabel = "Round trip test",
             insulinEndTime = 28_800_000L,
             insulinPeakTime = 4_500_000L,
-            concentration = 2.0
+            concentration = 2.0,
+            isInhaled = true
         )
 
         val restored = original.toDb().fromDb()
@@ -56,6 +57,7 @@ class InsulinConfigurationExtensionTest {
         assertEquals(original.insulinEndTime, restored.insulinEndTime)
         assertEquals(original.insulinPeakTime, restored.insulinPeakTime)
         assertEquals(original.concentration, restored.concentration)
+        assertEquals(original.isInhaled, restored.isInhaled)
     }
 
     @Test
@@ -73,5 +75,6 @@ class InsulinConfigurationExtensionTest {
         assertEquals(-1L, restored.insulinEndTime)
         assertEquals(-1L, restored.insulinPeakTime)
         assertEquals(original.concentration, restored.concentration)
+        assertEquals(original.isInhaled, restored.isInhaled)
     }
 }

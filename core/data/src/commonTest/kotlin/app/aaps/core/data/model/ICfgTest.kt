@@ -16,6 +16,16 @@ import kotlin.test.assertTrue
  */
 class ICfgTest {
 
+    @Test
+    fun inhaledDiaEndsBeforeTheInjectedSafetyFloor() {
+        val inhaled = ICfg("Afrezza", 16_200_000L, 3_300_000L, isInhaled = true)
+        val injected = inhaled.copy(insulinLabel = "Injected", isInhaled = false)
+        val afterInhaledDia = 16_200_000L
+
+        assertEquals(0.0, inhaled.iobCalcForTreatment(BS(timestamp = 0L, amount = 2.0, type = BS.Type.NORMAL, iCfg = inhaled), afterInhaledDia).iobContrib)
+        assertTrue(injected.iobCalcForTreatment(BS(timestamp = 0L, amount = 2.0, type = BS.Type.NORMAL, iCfg = injected), afterInhaledDia).iobContrib > 0.0)
+    }
+
     private fun bolus(amount: Double, iCfg: ICfg, timestamp: Long = 0L) =
         BS(timestamp = timestamp, amount = amount, type = BS.Type.NORMAL, iCfg = iCfg)
 

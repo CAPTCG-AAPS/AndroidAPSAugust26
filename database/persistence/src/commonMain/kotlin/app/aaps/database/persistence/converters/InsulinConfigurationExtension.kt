@@ -8,7 +8,8 @@ fun InsulinConfiguration.fromDb(): ICfg =
         insulinLabel = this.insulinLabel,
         insulinEndTime = this.insulinEndTime,
         insulinPeakTime = this.insulinPeakTime,
-        concentration = this.concentration
+        concentration = this.concentration,
+        isInhaled = this.isInhaled
     )
 
 fun ICfg.toDb(): InsulinConfiguration =
@@ -16,5 +17,6 @@ fun ICfg.toDb(): InsulinConfiguration =
         insulinLabel = this.insulinLabel,
         insulinEndTime = this.insulinEndTime,
         insulinPeakTime = this.insulinPeakTime,
-        concentration = this.concentration
+        concentration = this.concentration,
+        isInhaled = this.isInhaled
     )
