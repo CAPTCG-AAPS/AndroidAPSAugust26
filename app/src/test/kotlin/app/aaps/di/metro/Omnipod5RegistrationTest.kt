@@ -29,6 +29,15 @@ class Omnipod5RegistrationTest {
         assertThat(graph.contributedPlugins).doesNotContainKey(OMNIPOD_5_KEY)
     }
 
+    @Test
+    fun onlyPumpVariantsExposeOmnipod5CertificateSetup() {
+        val graph = testRoot()
+        val expected = if (graph.config.PUMPDRIVERS && !graph.config.AAPSCLIENT) listOf("omnipod_5_certificate_store") else emptyList()
+
+        assertThat(graph.builtInSearchables.pumpSetup.map { it.key }).isEqualTo(expected)
+        assertThat(graph.contributedPumpDriverPlugins).doesNotContainKey(OMNIPOD_5_KEY)
+    }
+
     @DependencyGraph
     interface RegistrationGraph {
 

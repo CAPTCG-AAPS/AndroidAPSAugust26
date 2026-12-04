@@ -3,10 +3,12 @@ package app.aaps.ui.di
 import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.workflow.CalculationSignals
+import app.aaps.core.ui.compose.configuration.PumpSetupScreen
 import app.aaps.ui.compose.overview.OverviewDataCacheFactory
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.ContributesTo
+import dev.zacsweers.metro.Multibinds
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.SingleIn
 
@@ -32,4 +34,11 @@ object UiBindings {
         iobCobCalculator: () -> IobCobCalculator,
         signals: CalculationSignals
     ): OverviewDataCache = factory.create({ iobCobCalculator() }, signals, observeDatabase = true)
+}
+
+@ContributesTo(AppScope::class)
+@BindingContainer
+interface PumpSetupBindings {
+    @Multibinds(allowEmpty = true)
+    fun pumpSetupScreens(): Set<PumpSetupScreen>
 }

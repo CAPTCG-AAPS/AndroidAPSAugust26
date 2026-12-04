@@ -32,6 +32,7 @@ import app.aaps.core.ui.compose.icons.Pump
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import app.aaps.core.ui.search.SearchableItem
 import app.aaps.core.ui.search.SearchableProvider
+import app.aaps.core.ui.compose.configuration.PumpSetupScreen
 import app.aaps.ui.compose.alertKinds.AlertKindsSettings
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoSet
@@ -57,8 +58,12 @@ class BuiltInSearchables(
     private val profileFunction: ProfileFunction,
     private val config: Config,
     /** The alert kinds: the settings item, and the choices for the line in the notification sheet. */
-    val alertKindsSettings: AlertKindsSettings
+    val alertKindsSettings: AlertKindsSettings,
+    private val pumpSetupScreens: Set<PumpSetupScreen>
 ) : SearchableProvider {
+
+    val pumpSetup: List<PumpSetupScreen>
+        get() = if (config.PUMPDRIVERS && !config.AAPSCLIENT) pumpSetupScreens.sortedBy { it.key } else emptyList()
 
     // Decides whether concentration-related preferences are worth surfacing in search, so an unknown
     // running insulin simply contributes nothing — the configured list still speaks for itself.

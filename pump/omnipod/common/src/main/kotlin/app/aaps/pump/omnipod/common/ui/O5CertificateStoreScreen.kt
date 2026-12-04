@@ -13,7 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import app.aaps.core.ui.compose.metroViewModel
-import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.ui.compose.AapsTopAppBar
 import app.aaps.pump.omnipod.common.R
 
@@ -23,7 +22,6 @@ import app.aaps.pump.omnipod.common.R
  */
 @Composable
 fun O5CertificateStoreScreen(
-    rh: ResourceHelper,
     onBack: () -> Unit
 ) {
     val viewModel: O5CredentialImportViewModel = metroViewModel()
@@ -47,7 +45,7 @@ fun O5CertificateStoreScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            O5CredentialImportScreen(viewModel = viewModel, rh = rh)
+            O5CredentialImportScreen(viewModel = viewModel)
         }
     }
 }

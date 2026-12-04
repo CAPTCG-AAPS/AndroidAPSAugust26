@@ -30,7 +30,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.pump.omnipod.common.bledriver.comm.pair.O5RegistrationData
 
 /**
@@ -47,8 +46,7 @@ import app.aaps.pump.omnipod.common.bledriver.comm.pair.O5RegistrationData
  */
 @Composable
 fun O5CredentialImportScreen(
-    viewModel: O5CredentialImportViewModel,
-    rh: ResourceHelper
+    viewModel: O5CredentialImportViewModel
 ) {
     val inputText by viewModel.inputText.collectAsState()
     val tokenInput by viewModel.tokenInput.collectAsState()

@@ -21,6 +21,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTopAppBar
+import app.aaps.core.ui.compose.configuration.PumpSetupScreen
 import app.aaps.core.ui.compose.dialogs.OkCancelDialog
 import app.aaps.core.ui.compose.navigation.NavigationRequest
 import app.aaps.core.ui.compose.preference.SyncBadge
@@ -60,6 +62,8 @@ fun ConfigurationScreen(
     onNavigate: (NavigationRequest) -> Unit,
     onConfirmHardwarePump: () -> Unit,
     onDismissHardwarePump: () -> Unit,
+    pumpSetup: List<PumpSetupScreen> = emptyList(),
+    onOpenPumpSetup: (PumpSetupScreen) -> Unit = {},
 ) {
     if (hardwarePumpConfirmation != null) {
         OkCancelDialog(
@@ -102,6 +106,15 @@ fun ConfigurationScreen(
                             onNavigate = onNavigate
                         )
                     }
+                }
+            }
+            pumpSetup.forEach { screen ->
+                item(key = screen.key) {
+                    ListItem(
+                        headlineContent = { Text(stringResource(screen.title)) },
+                        modifier = Modifier.clickable { onOpenPumpSetup(screen) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
+                    )
                 }
             }
         }

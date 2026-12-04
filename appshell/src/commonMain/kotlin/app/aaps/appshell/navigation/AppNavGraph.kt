@@ -679,8 +679,27 @@ fun NavGraphBuilder.appNavGraph(
                 configurationViewModel.confirmHardwarePumpSwitch()
                 onRefreshPermissions()
             },
-            onDismissHardwarePump = { configurationViewModel.dismissHardwarePumpDialog() }
+            onDismissHardwarePump = { configurationViewModel.dismissHardwarePumpDialog() },
+            pumpSetup = builtInSearchables.pumpSetup,
+            onOpenPumpSetup = { screen ->
+                withProtection(ProtectionCheck.Protection.PREFERENCES) {
+                    navController.navigate(AppRoute.PumpSetup.createRoute(screen.key))
+                }
+            }
         )
+    }
+
+    composable(AppRoute.PumpSetup.route) { entry ->
+        val screen = builtInSearchables.pumpSetup.firstOrNull { it.key == entry.stringArg("setupKey") }
+        if (screen != null) {
+            screen.content.Content(onBack = { navController.safePopBackStack() })
+        } else {
+            NavigationErrorFallback(
+                rxBus = rxBus,
+                message = stringResource(CoreUiStrings.navigation_error_screen_not_found),
+                onDismiss = { navController.safePopBackStack() }
+            )
+        }
     }
 
     composable(

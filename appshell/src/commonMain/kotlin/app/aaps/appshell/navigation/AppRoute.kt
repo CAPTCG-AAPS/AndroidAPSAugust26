@@ -111,6 +111,10 @@ sealed class AppRoute(val route: String) {
 
     data object QuickLaunchConfig : AppRoute("quick_launch_config")
     data object Configuration : AppRoute("configuration")
+
+    data object PumpSetup : AppRoute("pump_setup/{setupKey}") {
+        fun createRoute(key: String) = "pump_setup/$key"
+    }
     data object PluginCategory : AppRoute("plugin_category/{typeOrdinal}") {
 
         fun createRoute(typeOrdinal: Int) = "plugin_category/$typeOrdinal"
