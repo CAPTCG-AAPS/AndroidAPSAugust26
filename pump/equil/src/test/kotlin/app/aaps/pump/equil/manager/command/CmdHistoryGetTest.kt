@@ -171,4 +171,33 @@ class CmdHistoryGetTest : TestBaseWithProfile() {
         assertTrue(cmd.createTime >= beforeTime)
         assertTrue(cmd.createTime <= afterTime)
     }
+
+    @Test
+    fun `diagnostic timestamp should decode year as 2023`() {
+        val cmd = CmdHistoryGet(
+            0, aapsLogger, preferences, dateUtil, equilManager
+        )
+
+        val data = ByteArray(24)
+        data[6] = 23
+        data[7] = 7
+        data[8] = 14
+        data[9] = 10
+        data[10] = 30
+        data[11] = 0
+
+        cmd.decodeConfirmData(data)
+
+        val field = CmdHistoryGet::class.java
+            .getDeclaredField("timestamp")
+        field.isAccessible = true
+
+        val calendar = java.util.Calendar.getInstance()
+        calendar.timeInMillis = field.getLong(cmd)
+
+        assertEquals(2023, calendar.get(java.util.Calendar.YEAR))
+        assertEquals(java.util.Calendar.JULY, calendar.get(java.util.Calendar.MONTH))
+        assertEquals(14, calendar.get(java.util.Calendar.DAY_OF_MONTH))
+        assertTrue(cmd.cmdSuccess)
+    }
 }
