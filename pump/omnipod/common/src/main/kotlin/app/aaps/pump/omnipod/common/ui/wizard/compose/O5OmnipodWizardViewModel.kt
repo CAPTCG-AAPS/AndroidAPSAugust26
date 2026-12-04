@@ -52,6 +52,9 @@ import app.aaps.pump.omnipod.common.keys.OmnipodBooleanPreferenceKey
 import app.aaps.pump.omnipod.common.keys.OmnipodIntPreferenceKey
 import app.aaps.pump.omnipod.common.queue.command.CommandDeactivatePod
 import app.aaps.pump.omnipod.common.util.mapProfileToBasalProgram
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
 import io.reactivex.rxjava3.core.Single
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -76,8 +79,8 @@ import app.aaps.pump.omnipod.common.R as CommonR
  * already-completed commands (matches Dash's identical resumability property).
  */
 @Stable
-class O5OmnipodWizardViewModel(
-    private val bleManager: O5BleManager,
+class O5OmnipodWizardViewModel @AssistedInject constructor(
+    @Assisted private val bleManager: O5BleManager,
     private val podStateManager: O5PodStateManager,
     private val preferences: Preferences,
     private val rh: ResourceHelper,
@@ -93,6 +96,11 @@ class O5OmnipodWizardViewModel(
     aapsSchedulers: AapsSchedulers,
     rxBus: RxBus
 ) : OmnipodWizardViewModel(logger, aapsSchedulers, pumpEnactResultProvider, profileFunction, profileRepository, insulinManager, persistenceLayer, rh, rxBus) {
+
+    @AssistedFactory
+    interface Factory {
+        fun create(bleManager: O5BleManager): O5OmnipodWizardViewModel
+    }
 
     init {
         initializeWizard()

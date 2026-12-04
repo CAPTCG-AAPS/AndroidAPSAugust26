@@ -87,6 +87,9 @@ import app.aaps.pump.omnipod.common.queue.command.CommandSuspendDelivery
 import app.aaps.pump.omnipod.common.queue.command.CommandUpdateAlertConfiguration
 import app.aaps.pump.omnipod.common.ui.compose.OmnipodO5ComposeContent
 import app.aaps.pump.omnipod.common.util.mapProfileToBasalProgram
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
 import io.reactivex.rxjava3.core.Completable
 import io.reactivex.rxjava3.core.Single
 import kotlinx.coroutines.CoroutineScope
@@ -125,12 +128,12 @@ import kotlin.math.ceil
  * recoverable instead of silently lost; see [O5PodStateManager]'s class doc for why this
  * doesn't need a Dash-style persisted command ledger to do so.
  */
-class O5PumpPlugin(
+class O5PumpPlugin @AssistedInject constructor(
     aapsLogger: AAPSLogger,
     override val rh: ResourceHelper,
     preferences: Preferences,
     commandQueue: CommandQueue,
-    private val bleManager: O5BleManager,
+    @Assisted private val bleManager: O5BleManager,
     private val podStateManager: O5PodStateManager,
     private val pumpSync: PumpSync,
     notificationManager: NotificationManager,
@@ -139,7 +142,7 @@ class O5PumpPlugin(
     private val protectionCheck: ProtectionCheck,
     private val blePreCheck: BlePreCheck,
     private val config: Config,
-    createWizard: () -> O5OmnipodWizardViewModel
+    @Assisted createWizard: () -> O5OmnipodWizardViewModel
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
         .mainType(PluginType.PUMP)
@@ -158,6 +161,11 @@ class O5PumpPlugin(
     ownPreferences = OmnipodBooleanPreferenceKey.entries + OmnipodIntPreferenceKey.entries + DashBooleanPreferenceKey.entries + O5IntentKey.entries,
     aapsLogger, rh, preferences, commandQueue, notificationManager
 ), Pump {
+
+    @AssistedFactory
+    interface Factory {
+        fun create(bleManager: O5BleManager, createWizard: () -> O5OmnipodWizardViewModel): O5PumpPlugin
+    }
 
     /** Scopes the alert-preference observer started in [onStart]; cancelled in [onStop]. */
     private var scope: CoroutineScope? = null

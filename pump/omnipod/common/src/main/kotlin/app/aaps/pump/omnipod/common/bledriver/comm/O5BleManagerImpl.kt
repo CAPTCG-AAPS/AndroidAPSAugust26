@@ -44,6 +44,9 @@ import app.aaps.pump.omnipod.common.bledriver.pod.util.P256KeyGenerator
 import io.reactivex.rxjava3.core.Completable
 import io.reactivex.rxjava3.core.Observable
 import io.reactivex.rxjava3.core.ObservableEmitter
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.reflect.KClass
@@ -67,15 +70,20 @@ import kotlin.reflect.KClass
  *  failed attempt and the BLE link time to drop cleanly. */
 private const val RETRY_DELAY_MS = 3_000L
 
-class O5BleManagerImpl(
+class O5BleManagerImpl @AssistedInject constructor(
     private val aapsLogger: AAPSLogger,
     private val podState: O5PodStateManager,
     private val bleConnectionFactory: O5BleConnectionFactory,
     private val bleDeviceManager: BleDeviceManager,
     private val secureO5RegistrationStorage: SecureO5RegistrationStorage,
     private val p256KeyGenerator: P256KeyGenerator,
-    private val podTrust: O5PodTrust
+    @Assisted private val podTrust: O5PodTrust
 ) : O5BleManager {
+
+    @AssistedFactory
+    interface Factory {
+        fun create(podTrust: O5PodTrust): O5BleManagerImpl
+    }
 
     init {
         // Restore any previously-imported credentials into O5RegistrationData's in-memory

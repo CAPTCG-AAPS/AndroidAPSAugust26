@@ -8,4 +8,5 @@ import dev.zacsweers.metro.ContributesTo
 interface O5Accessors {
 
     val o5PairingTransport: O5PairingTransport
+    val o5DriverFactory: O5DriverFactory
 }
