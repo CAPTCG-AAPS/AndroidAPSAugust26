@@ -153,7 +153,7 @@ class O5LTKExchangerTest {
         whenever(msgIO.sendMessage(any())).thenReturn(MessageSendErrorSending("boom"))
 
         assertThrows(PairingException::class.java) {
-            O5LTKExchanger(aapsLogger, msgIO, certStore, dummyId, dummyId.increment()) { _, _ -> false }.o5NegotiateLTK()
+            O5LTKExchanger(aapsLogger, msgIO, certStore, dummyId, dummyId.increment()) { _, _ -> null }.o5NegotiateLTK()
         }
     }
 
@@ -165,7 +165,7 @@ class O5LTKExchangerTest {
         whenever(msgIO.receiveMessage()).thenReturn(null)
 
         val exception = assertThrows(PairingException::class.java) {
-            O5LTKExchanger(aapsLogger, msgIO, certStore, dummyId, dummyId.increment()) { _, _ -> false }.o5NegotiateLTK()
+            O5LTKExchanger(aapsLogger, msgIO, certStore, dummyId, dummyId.increment()) { _, _ -> null }.o5NegotiateLTK()
         }
         assertThat(exception.message).contains("SPS0")
     }
@@ -179,7 +179,7 @@ class O5LTKExchangerTest {
         whenever(msgIO.receiveMessage()).thenReturn(pairingPacket("SPS0=", byteArrayOf(0x00, 0x00, 0x09, 0x00, 0x00), sequenceNumber = 2))
 
         assertThrows(PairingException::class.java) {
-            O5LTKExchanger(aapsLogger, msgIO, certStore, dummyId, dummyId.increment()) { _, _ -> false }.o5NegotiateLTK()
+            O5LTKExchanger(aapsLogger, msgIO, certStore, dummyId, dummyId.increment()) { _, _ -> null }.o5NegotiateLTK()
         }
     }
 
@@ -201,7 +201,7 @@ class O5LTKExchangerTest {
         }
 
         val exception = assertThrows(PairingException::class.java) {
-            O5LTKExchanger(aapsLogger, msgIO, certStore, dummyId, dummyId.increment()) { _, _ -> false }.o5NegotiateLTK()
+            O5LTKExchanger(aapsLogger, msgIO, certStore, dummyId, dummyId.increment()) { _, _ -> null }.o5NegotiateLTK()
         }
         assertThat(exception.message).contains("SPS1")
     }
@@ -227,12 +227,36 @@ class O5LTKExchangerTest {
         }
 
         assertThrows(MessageIOException::class.java) {
-            O5LTKExchanger(aapsLogger, msgIO, certStore, dummyId, dummyId.increment()) { _, _ -> false }.o5NegotiateLTK()
+            O5LTKExchanger(aapsLogger, msgIO, certStore, dummyId, dummyId.increment()) { _, _ -> null }.o5NegotiateLTK()
         }
     }
 
     @Test
-    fun `o5NegotiateLTK rejects a malformed intermediate certificate`() {
+    fun rejectsMalformedIntermediateCertificate() {
+        val error = assertThrows(PairingException::class.java) { simulatePairing(malformedIntermediate = true) }
+        assertThat(error.msg).isEqualTo("Invalid pod intermediate certificate")
+    }
+
+    @Test
+    fun authenticatesTheSyntheticPodAndDerivesTheExpectedKey() {
+        simulatePairing()
+    }
+
+    @Test
+    fun rejectsATamperedChannelBindingSignature() {
+        val error = assertThrows(PairingException::class.java) { simulatePairing(tamperSignature = true) }
+        assertThat(error.msg).isEqualTo("Invalid pod channel-binding signature")
+    }
+
+    @Test
+    fun rejectsAChainFromAnUntrustedRoot() {
+        val error = assertThrows(PairingException::class.java) { simulatePairing(trustPodRoot = false) }
+        assertThat(error.msg).isEqualTo("Untrusted pod certificate chain")
+    }
+
+    private fun simulatePairing(malformedIntermediate: Boolean = false, tamperSignature: Boolean = false, trustPodRoot: Boolean = true) {
+        val certificates = SyntheticO5PodCertificates()
+        val trustedRoot = if (trustPodRoot) certificates.root else SyntheticO5PodCertificates().root
         val certStore = newCertStore(0x10000006L)
         val myId = Id.fromLong(certStore.controllerId)
         val podId = myId.increment()
@@ -278,16 +302,32 @@ class O5LTKExchangerTest {
                     val nonce = byteArrayOf(0x02) + podNonceP0.copyOfRange(0, 6) + n1.copyOfRange(0, 6)
                     val sharedSecret = p256KeyGenerator.computeSharedSecret(podPrivate, requireNotNull(capturedPdmPublic))
                     val (conf, _) = deriveConfAndLtk(requireNotNull(capturedPdmPublic), podPublic, sharedSecret)
-                    pairingPacket("SPS2.1=", aesCcmEncrypt(conf, nonce, ByteArray(20)), sequenceNumber = 4)
+                    val intermediate = if (malformedIntermediate) ByteArray(20) else certificates.intermediate.encoded
+                    pairingPacket("SPS2.1=", aesCcmEncrypt(conf, nonce, intermediate), sequenceNumber = 4)
                 }
 
+                4 -> {
+                    val controllerPublic = requireNotNull(capturedPdmPublic)
+                    val n2 = incrementNonce(incrementNonce(requireNotNull(capturedPdmNonceN0)))
+                    val p1 = incrementNonce(podNonceP0)
+                    val nonce = byteArrayOf(0x02) + p1.copyOfRange(0, 6) + n2.copyOfRange(0, 6)
+                    val sharedSecret = p256KeyGenerator.computeSharedSecret(podPrivate, controllerPublic)
+                    val (conf, _) = deriveConfAndLtk(controllerPublic, podPublic, sharedSecret)
+                    val transcript = byteArrayOf(0x02) + ByteArray(4) + O5KeyExchange.FIRMWARE_ID + podPublic + controllerPublic + p1 + n2
+                    val signature = if (tamperSignature) ByteArray(64) else certificates.sign(transcript)
+                    pairingPacket("SPS2=", aesCcmEncrypt(conf, nonce, certificates.leaf.encoded + signature), sequenceNumber = 5)
+                }
+
+                5 -> pairingPacket("P0=", byteArrayOf(0xa5.toByte()), sequenceNumber = 6)
                 else -> null
             }
         }
 
-        val error = assertThrows(PairingException::class.java) {
-            O5LTKExchanger(aapsLogger, msgIO, certStore, myId, podId) { _, _ -> false }.o5NegotiateLTK()
-        }
-        assertThat(error.msg).isEqualTo("Invalid pod intermediate certificate")
+        val result = O5LTKExchanger(aapsLogger, msgIO, certStore, myId, podId, O5CertificateChainTrust(setOf(trustedRoot))).o5NegotiateLTK()
+        val controllerPublic = requireNotNull(capturedPdmPublic)
+        val sharedSecret = p256KeyGenerator.computeSharedSecret(podPrivate, controllerPublic)
+        val (_, expectedLtk) = deriveConfAndLtk(controllerPublic, podPublic, sharedSecret)
+        assertThat(result.ltk).isEqualTo(expectedLtk)
+        assertThat(result.msgSeq).isEqualTo(6.toByte())
     }
 }

@@ -14,6 +14,7 @@ import app.aaps.pump.omnipod.common.bledriver.comm.message.MessageSendSuccess
 import app.aaps.pump.omnipod.common.bledriver.comm.message.MessageType
 import app.aaps.pump.omnipod.common.bledriver.comm.message.StringLengthPrefixEncoding
 import app.aaps.pump.omnipod.common.bledriver.comm.message.StringLengthPrefixEncoding.Companion.parseKeys
+import app.aaps.pump.omnipod.common.bledriver.comm.message.StringLengthPrefixEncoding.Companion.parseOmnipod5Keys
 import app.aaps.pump.omnipod.common.bledriver.comm.pair.CommandSigner
 import app.aaps.pump.omnipod.common.bledriver.pod.command.base.CommandType
 import app.aaps.pump.omnipod.common.bledriver.pod.response.AlarmStatusResponse
@@ -107,7 +108,9 @@ class Session(
     @Throws(CouldNotParseResponseException::class, UnsupportedOperationException::class)
     private fun parseResponse(decrypted: MessagePacket): Response {
 
-        val data = parseKeys(arrayOf(RESPONSE_PREFIX), decrypted.payload)[0]
+        val keys = arrayOf(RESPONSE_PREFIX)
+        val data = if (commandSigner == null) parseKeys(keys, decrypted.payload)[0]
+        else parseOmnipod5Keys(keys, decrypted.payload)[0]
         aapsLogger.info(LTag.PUMPBTCOMM, "Received decrypted response: ${data.toHex()} in packet: $decrypted")
 
         if (commandSigner != null) validateOmnipod5Response(data, lastCommandSequence)

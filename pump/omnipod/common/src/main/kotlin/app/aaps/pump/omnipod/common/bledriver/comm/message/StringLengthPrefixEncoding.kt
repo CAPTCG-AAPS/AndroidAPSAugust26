@@ -13,7 +13,11 @@ class StringLengthPrefixEncoding private constructor() {
 
         private const val LENGTH_BYTES = 2
 
-        fun parseKeys(keys: Array<String>, payload: ByteArray): Array<ByteArray> {
+        fun parseKeys(keys: Array<String>, payload: ByteArray): Array<ByteArray> = parseKeys(keys, payload, lengthShift = 1)
+
+        fun parseOmnipod5Keys(keys: Array<String>, payload: ByteArray): Array<ByteArray> = parseKeys(keys, payload, lengthShift = 8)
+
+        private fun parseKeys(keys: Array<String>, payload: ByteArray, lengthShift: Int): Array<ByteArray> {
             val ret = Array(keys.size) { ByteArray(0) }
             var remaining = payload
             for ((index, key) in keys.withIndex()) {
@@ -28,8 +32,8 @@ class StringLengthPrefixEncoding private constructor() {
                 remaining.assertSizeAtLeast(key.length + LENGTH_BYTES)
 
                 remaining = remaining.copyOfRange(key.length, remaining.size)
-                val length = (remaining[0].toUnsignedInt() shl 1) or remaining[1].toUnsignedInt()
-                remaining.assertSizeAtLeast(length)
+                val length = (remaining[0].toUnsignedInt() shl lengthShift) or remaining[1].toUnsignedInt()
+                remaining.assertSizeAtLeast(length + LENGTH_BYTES)
                 ret[index] = remaining.copyOfRange(LENGTH_BYTES, LENGTH_BYTES + length)
                 remaining = remaining.copyOfRange(LENGTH_BYTES + length, remaining.size)
             }

@@ -8,7 +8,7 @@ import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.scan.PodScanner
 import app.aaps.pump.omnipod.common.bledriver.comm.message.MessageIO
 import app.aaps.pump.omnipod.common.bledriver.comm.message.MessagePacket
 import app.aaps.pump.omnipod.common.bledriver.comm.message.MessageSendSuccess
-import app.aaps.pump.omnipod.common.bledriver.comm.message.StringLengthPrefixEncoding.Companion.parseKeys
+import app.aaps.pump.omnipod.common.bledriver.comm.message.StringLengthPrefixEncoding.Companion.parseOmnipod5Keys
 import app.aaps.pump.omnipod.common.bledriver.pod.util.P256KeyGenerator
 import app.aaps.pump.omnipod.common.bledriver.pod.util.RandomByteGenerator
 import org.spongycastle.crypto.engines.AESEngine
@@ -35,7 +35,7 @@ class O5LTKExchanger(
     private val certStore: O5CertificateStore,
     private val myId: Id,
     private val podId: Id,
-    private val isTrustedPodCertificateChain: (intermediate: ByteArray, leaf: ByteArray) -> Boolean
+    private val podTrust: O5PodTrust
 ) {
 
     private val podAddress: Id = Id.fromLong(PodScanner.POD_ID_NOT_ACTIVATED)
@@ -180,7 +180,7 @@ class O5LTKExchanger(
 
     /** Validates the pod's 5-byte SPS0 response (pod's direction byte is 0x00, vs PDM's 0x01). */
     private fun validatePodO5Sps0(msg: MessagePacket) {
-        val payload = parseKeys(arrayOf(SPS0), msg.payload)[0]
+        val payload = parseOmnipod5Keys(arrayOf(SPS0), msg.payload)[0]
         if (payload.size != 5) {
             throw PairingException("Invalid SPS0 payload length: ${payload.size}")
         }
@@ -200,7 +200,7 @@ class O5LTKExchanger(
     // -- SPS1 ------------------------------------------------------------------------------
 
     private fun o5ValidatePodSps1(msg: MessagePacket) {
-        val payload = parseKeys(arrayOf(SPS1), msg.payload)[0]
+        val payload = parseOmnipod5Keys(arrayOf(SPS1), msg.payload)[0]
         keyExchange.o5UpdatePodPublicData(payload)
     }
 
@@ -226,7 +226,7 @@ class O5LTKExchanger(
 
     /** Decrypts and validates the pod's SPS2.1 response (short path: cert only). */
     private fun o5ValidatePodSps2_1(msg: MessagePacket) {
-        val payload = parseKeys(arrayOf(SPS2_1), msg.payload)[0]
+        val payload = parseOmnipod5Keys(arrayOf(SPS2_1), msg.payload)[0]
         aapsLogger.debug(LTag.PUMPBTCOMM, "Received pod SPS2.1: ${payload.size} bytes")
 
         val nonce = keyExchange.getSPSNonce(O5KeyExchange.Direction.READ)
@@ -279,7 +279,7 @@ class O5LTKExchanger(
      * Pairing requires a trusted certificate chain and a valid channel-binding signature.
      */
     private fun o5ValidatePodSps2(msg: MessagePacket) {
-        val payload = parseKeys(arrayOf(SPS2), msg.payload)[0]
+        val payload = parseOmnipod5Keys(arrayOf(SPS2), msg.payload)[0]
         aapsLogger.debug(LTag.PUMPBTCOMM, "Received pod SPS2: ${payload.size} bytes")
 
         val nonce = keyExchange.getSPSNonce(O5KeyExchange.Direction.READ)
@@ -297,11 +297,8 @@ class O5LTKExchanger(
             "Pod SPS2 decrypted: ${decrypted.size} bytes (cert_DER=$certLen + sig=${podSignature.size})"
         )
 
-        if (!isTrustedPodCertificateChain(podIntermediateCertificate, podCertDER)) {
-            throw PairingException("Untrusted pod certificate chain")
-        }
-        val podPublicKey = O5CertificateStore.extractP256PublicKey(podCertDER)
-            ?: throw PairingException("Invalid pod signing certificate")
+        val podPublicKey = podTrust.signingKey(podIntermediateCertificate, podCertDER)
+            ?: throw PairingException("Untrusted pod certificate chain")
         if (!O5CertificateStore.verifySignature(podSignature, keyExchange.buildPodChannelBindingTranscript(), podPublicKey)) {
             throw PairingException("Invalid pod channel-binding signature")
         }
@@ -310,7 +307,7 @@ class O5LTKExchanger(
     // -- P0 --------------------------------------------------------------------------------
 
     private fun o5ValidateP0(msg: MessagePacket) {
-        val payload = parseKeys(arrayOf(P0), msg.payload)[0]
+        val payload = parseOmnipod5Keys(arrayOf(P0), msg.payload)[0]
         if (!payload.contentEquals(EXPECTED_P0_PAYLOAD)) {
             throw PairingException(
                 "Received unexpected P0 payload: ${payload.joinToString("") { "%02x".format(it) }}"
