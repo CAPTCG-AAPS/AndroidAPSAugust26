@@ -84,6 +84,7 @@ enum class ExternalOptions(val filename: String) {
     EMULATE_CARELEVO_INVALID_TEMPERATURE("emulate_carelevo_invalid_temperature"),
     // An emulated Eversense transmitter instead of the phone's Bluetooth, for the Eversense driver only
     EMULATE_EVERSENSE("emulate_eversense"),
+    ENABLE_OMNIPOD_DRIFT_COMPENSATION("omnipod_drift_compensation"),
 }
 
 @Suppress("PropertyName")
