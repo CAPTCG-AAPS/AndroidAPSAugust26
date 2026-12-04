@@ -53,6 +53,13 @@ class ElementNavigator(
     val onOpenUrl: (url: String) -> Unit
 ) {
 
+    /** Recheck static Quick Launch availability before and after authorization. */
+    fun navigateStaticQuickLaunch(action: QuickLaunchAction.StaticAction) {
+        navigateProtected(action.elementType) {
+            mainViewModel.isStaticQuickLaunchAvailable(action)
+        }
+    }
+
     /** Where a tap in the drawer, a search result or a quick launch tile goes. */
     fun handleNavigationRequest(request: NavigationRequest) {
         when (request) {
@@ -88,8 +95,17 @@ class ElementNavigator(
      * than just a yes or no.
      */
     @Suppress("LongParameterList")
-    private fun navigateProtected(elementType: ElementType) {
-        fun go(mode: ScreenMode) = navigateToElement(elementType, mode)
+    private fun navigateProtected(
+        elementType: ElementType,
+        isAvailable: () -> Boolean = { true }
+    ) {
+        if (!isAvailable()) return
+
+        fun go(mode: ScreenMode) {
+            if (isAvailable()) {
+                navigateToElement(elementType, mode)
+            }
+        }
 
         val minLevel = elementType.protection
         if (minLevel == ProtectionCheck.Protection.NONE) {
@@ -222,7 +238,7 @@ fun openPlugin(plugin: PluginBase, navController: NavController, activePlugin: A
  */
 fun ElementNavigator.handleQuickLaunchAction(action: QuickLaunchAction) {
     when (action) {
-        is QuickLaunchAction.StaticAction      -> handleNavigationRequest(NavigationRequest.Element(action.elementType))
+        is QuickLaunchAction.StaticAction -> navigateStaticQuickLaunch(action)
 
         is QuickLaunchAction.QuickWizardAction -> guarded(ElementType.QUICK_WIZARD.protection) {
             mainViewModel.executeQuickWizard(action.guid)

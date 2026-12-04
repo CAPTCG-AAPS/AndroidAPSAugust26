@@ -191,6 +191,78 @@ class ElementNavigatorTest {
 
     // endregion
 
+    // region static Quick Launch availability
+
+    @Test
+    fun `an available static shortcut opens its screen`() {
+        val action = QuickLaunchAction.StaticAction(ElementType.CONFIGURATION)
+        whenever(mainViewModel.isStaticQuickLaunchAvailable(action)).thenReturn(true)
+
+        sut.handleQuickLaunchAction(action)
+
+        assertThat(navigatedRoutes()).containsExactly(AppRoute.Configuration.route)
+        assertThat(mockingDetails(protectionCheck).invocations).isEmpty()
+    }
+
+    @Test
+    fun `an unavailable static shortcut does not navigate`() {
+        val action = QuickLaunchAction.StaticAction(ElementType.CONFIGURATION)
+        whenever(mainViewModel.isStaticQuickLaunchAvailable(action)).thenReturn(false)
+
+        sut.handleQuickLaunchAction(action)
+
+        assertThat(navigatedRoutes()).isEmpty()
+        assertThat(mockingDetails(protectionCheck).invocations).isEmpty()
+    }
+
+    @Test
+    fun `an available protected static shortcut respects authorization`() {
+        val action = QuickLaunchAction.StaticAction(ElementType.PROFILE_MANAGEMENT)
+        whenever(mainViewModel.isStaticQuickLaunchAvailable(action)).thenReturn(true)
+        grantAuthorization(ProtectionCheck.Protection.PREFERENCES)
+
+        sut.handleQuickLaunchAction(action)
+
+        assertThat(navigatedRoutes()).containsExactly(
+            AppRoute.Profile.createRoute(ScreenMode.EDIT)
+        )
+    }
+
+    @Test
+    fun `a static shortcut becoming unavailable during authorization does not navigate`() {
+        val action = QuickLaunchAction.StaticAction(ElementType.PROFILE_MANAGEMENT)
+        var available = true
+
+        whenever(mainViewModel.isStaticQuickLaunchAvailable(action))
+            .thenAnswer { available }
+
+        var pendingAuthorization: ((AuthorizationResult) -> Unit)? = null
+
+        whenever(protectionCheck.requestAuthorization(any(), any())).thenAnswer { invocation ->
+            @Suppress("UNCHECKED_CAST")
+            val onResult = invocation.arguments[1] as (AuthorizationResult) -> Unit
+            pendingAuthorization = onResult
+        }
+
+        sut.handleQuickLaunchAction(action)
+
+        assertThat(pendingAuthorization).isNotNull()
+        assertThat(navigatedRoutes()).isEmpty()
+
+        available = false
+
+        checkNotNull(pendingAuthorization).invoke(
+            AuthorizationResult(
+                grantedLevel = ProtectionCheck.Protection.PREFERENCES,
+                outcome = ProtectionResult.GRANTED
+            )
+        )
+
+        assertThat(navigatedRoutes()).isEmpty()
+    }
+
+    // endregion
+
     // region request types
 
     @Test

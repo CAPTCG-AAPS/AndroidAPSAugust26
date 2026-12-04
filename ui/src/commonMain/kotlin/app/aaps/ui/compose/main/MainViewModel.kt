@@ -600,6 +600,11 @@ class MainViewModel(
             .launchIn(viewModelScope)
     }
 
+    /** Recheck a static shortcut against the current configuration and visibility restrictions. */
+    fun isStaticQuickLaunchAvailable(action: QuickLaunchAction.StaticAction): Boolean =
+        action.elementType.isAvailable(visibilityContext) &&
+            quickLaunchResolver.isValid(action)
+
     /**
      * Load toolbar actions from preferences, validate dynamic entries, and resolve display info.
      * Call this on init and whenever relevant data changes (preferences, automations, profiles, etc.)
