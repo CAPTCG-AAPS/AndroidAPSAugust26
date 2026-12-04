@@ -4,7 +4,8 @@ enum class MessageType(val value: Byte) {
     CLEAR(0),
     ENCRYPTED(1),
     SESSION_ESTABLISHMENT(2),
-    PAIRING(3);
+    PAIRING(3),
+    ENCRYPTED_SIGNED(4);
 
     companion object {
 

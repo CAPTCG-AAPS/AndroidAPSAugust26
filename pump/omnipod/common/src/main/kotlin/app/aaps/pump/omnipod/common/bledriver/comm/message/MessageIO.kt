@@ -41,6 +41,7 @@ class MessageIO(
     private val aapsLogger: AAPSLogger,
     private val cmdBleIO: CmdBleIO,
     private val dataBleIO: DataBleIO,
+    private val parsePacket: (ByteArray) -> MessagePacket = MessagePacket::parse,
 ) {
 
     private val receivedOutOfOrder = LinkedHashMap<Byte, ByteArray>()
@@ -152,7 +153,7 @@ class MessageIO(
             }
             val fullPayload = joiner.finalize()
             cmdBleIO.sendAndConfirmPacket(BleCommandSuccess.data)
-            return MessagePacket.parse(fullPayload)
+            return parsePacket(fullPayload)
         } catch (e: IncorrectPacketException) {
             aapsLogger.warn(LTag.PUMPBTCOMM, "Received incorrect packet: $e")
             cmdBleIO.sendAndConfirmPacket(BleCommandAbort.data)

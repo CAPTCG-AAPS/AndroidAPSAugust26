@@ -22,11 +22,12 @@ data class MessagePacket(
     val gateway: Boolean = false,
     val sas: Boolean = true, // TODO: understand, seems to always be true
     val tfs: Boolean = false, // TODO: understand, seems to be false
-    val version: Short = 0.toShort()
+    val version: Short = 0.toShort(),
+    val signatureData: ByteArray? = null
 ) {
 
     fun asByteArray(forEncryption: Boolean = false): ByteArray {
-        val bb = ByteBuffer.allocate(16 + payload.size)
+        val bb = ByteBuffer.allocate(HEADER_SIZE + payload.size + (signatureData?.size ?: 0))
         bb.put(MAGIC_PATTERN.toByteArray())
 
         val f1 = Flag()
@@ -53,8 +54,7 @@ data class MessagePacket(
         bb.put(f2.value.toByte())
         bb.put(this.sequenceNumber)
         bb.put(this.ackNumber)
-        val size = payload.size -
-            if (type == MessageType.ENCRYPTED && !forEncryption) 8 else 0
+        val size = payload.size - if (type.hasEncryptionTag && !forEncryption) TAG_SIZE else 0
         bb.put((size ushr 3).toByte())
         bb.put((size shl 5).toByte())
 
@@ -62,6 +62,7 @@ data class MessagePacket(
         bb.put(this.destination.address)
 
         bb.put(this.payload)
+        signatureData?.let { bb.put(it) }
 
         val ret = ByteArray(bb.position())
         bb.flip()
@@ -74,8 +75,14 @@ data class MessagePacket(
 
         private const val MAGIC_PATTERN = "TW" // all messages start with this string
         private const val HEADER_SIZE = 16
+        private const val TAG_SIZE = 8
+        private const val SIGNATURE_SIZE = 64
 
-        fun parse(payload: ByteArray): MessagePacket {
+        fun parse(payload: ByteArray): MessagePacket = parse(payload, omnipod5 = false)
+
+        fun parseOmnipod5(payload: ByteArray): MessagePacket = parse(payload, omnipod5 = true)
+
+        private fun parse(payload: ByteArray, omnipod5: Boolean): MessagePacket {
             payload.assertSizeAtLeast(HEADER_SIZE)
 
             if (payload.copyOfRange(0, 2).decodeToString() != MAGIC_PATTERN) {
@@ -92,19 +99,22 @@ data class MessagePacket(
             val priority = f2.get(1) != 0
             val lastMessage = f2.get(2) != 0
             val gateway = f2.get(3) != 0
+            val typeFlags = if (omnipod5) f2 else f1
             val type =
-                MessageType.byValue((f1.get(7) or (f1.get(6) shl 1) or (f1.get(5) shl 2) or (f1.get(4) shl 3)).toByte())
+                MessageType.byValue((typeFlags.get(7) or (typeFlags.get(6) shl 1) or (typeFlags.get(5) shl 2) or (typeFlags.get(4) shl 3)).toByte())
             if (version.toInt() != 0) {
                 throw CouldNotParseMessageException(payload)
             }
             val sequenceNumber = payload[4]
             val ackNumber = payload[5]
-            val size = (payload[6].toInt() shl 3) or (payload[7].toUnsignedInt() ushr 5)
+            val size = ((if (omnipod5) payload[6].toUnsignedInt() else payload[6].toInt()) shl 3) or (payload[7].toUnsignedInt() ushr 5)
             payload.assertSizeAtLeast(size + HEADER_SIZE)
 
-            val payloadEnd = 16 + size +
-                if (type == MessageType.ENCRYPTED) 8 // TAG
-                else 0
+            val payloadEnd = HEADER_SIZE + size + if (type.hasEncryptionTag) TAG_SIZE else 0
+            val signature = if (omnipod5 && type == MessageType.ENCRYPTED_SIGNED) {
+                payload.assertSizeAtLeast(payloadEnd + SIGNATURE_SIZE)
+                payload.copyOfRange(payloadEnd, payloadEnd + SIGNATURE_SIZE)
+            } else null
 
             return MessagePacket(
                 type = type,
@@ -120,11 +130,15 @@ data class MessagePacket(
                 ackNumber = ackNumber,
                 source = Id(payload.copyOfRange(8, 12)),
                 destination = Id(payload.copyOfRange(12, 16)),
-                payload = payload.copyOfRange(16, payloadEnd)
+                payload = payload.copyOfRange(HEADER_SIZE, payloadEnd),
+                signatureData = signature
             )
         }
     }
 }
+
+private val MessageType.hasEncryptionTag: Boolean
+    get() = this == MessageType.ENCRYPTED || this == MessageType.ENCRYPTED_SIGNED
 
 internal fun Byte.toUnsignedInt() = this.toInt() and 0xff
 

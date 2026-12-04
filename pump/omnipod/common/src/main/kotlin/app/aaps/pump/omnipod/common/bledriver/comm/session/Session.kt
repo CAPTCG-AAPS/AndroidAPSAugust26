@@ -14,6 +14,10 @@ import app.aaps.pump.omnipod.common.bledriver.comm.message.MessageSendSuccess
 import app.aaps.pump.omnipod.common.bledriver.comm.message.MessageType
 import app.aaps.pump.omnipod.common.bledriver.comm.message.StringLengthPrefixEncoding
 import app.aaps.pump.omnipod.common.bledriver.comm.message.StringLengthPrefixEncoding.Companion.parseKeys
+import app.aaps.pump.omnipod.common.bledriver.comm.pair.CommandSigner
+import app.aaps.pump.omnipod.common.bledriver.pod.command.base.CommandType
+import app.aaps.pump.omnipod.common.bledriver.pod.response.AlarmStatusResponse
+import app.aaps.pump.omnipod.common.bledriver.pod.response.NakResponse
 import app.aaps.pump.omnipod.common.bledriver.pod.command.base.Command
 import app.aaps.pump.omnipod.common.bledriver.pod.response.Response
 
@@ -26,7 +30,7 @@ data class CommandSendErrorConfirming(val msg: String) : CommandSendResult()
 
 sealed class CommandReceiveResult
 data class CommandReceiveSuccess(val result: Response) : CommandReceiveResult()
-data class CommandReceiveError(val msg: String) : CommandReceiveResult()
+data class CommandReceiveError(val msg: String, val result: Response? = null) : CommandReceiveResult()
 data class CommandAckError(val result: Response, val msg: String) : CommandReceiveResult()
 
 class Session(
@@ -34,11 +38,15 @@ class Session(
     private val msgIO: MessageIO,
     private val ids: Ids,
     val sessionKeys: SessionKeys,
-    val enDecrypt: EnDecrypt
+    val enDecrypt: EnDecrypt,
+    private val commandSigner: CommandSigner? = null
 ) {
+
+    private var lastCommandSequence: Short? = null
 
     fun sendCommand(cmd: Command): CommandSendResult {
         sessionKeys.msgSequenceNumber++
+        lastCommandSequence = cmd.sequenceNumber
         aapsLogger.debug(LTag.PUMPBTCOMM, "Sending command: ${cmd.encoded.toHex()} in packet $cmd")
 
         val msg = getCmdMessage(cmd)
@@ -83,24 +91,15 @@ class Session(
 
         val response = parseResponse(decrypted)
 
-        /*if (!responseType.isInstance(response)) {
-            if (response is AlarmStatusResponse) {
-                throw PodAlarmException(response)
-            }
-            if (response is NakResponse) {
-                throw NakResponseException(response)
-            }
-            throw IllegalResponseException(responseType, response)
-        }
-
-         */
-
         sessionKeys.msgSequenceNumber++
         val ack = getAck(responseMsgPacket)
         aapsLogger.debug(LTag.PUMPBTCOMM, "Sending ACK: ${ack.payload.toHex()} in packet $ack")
         val sendResult = msgIO.sendMessage(ack)
         if (sendResult !is MessageSendSuccess) {
             return CommandAckError(response, "Could not ACK the response: $sendResult")
+        }
+        if (commandSigner != null && (response is NakResponse || response is AlarmStatusResponse)) {
+            return CommandReceiveError("Pod rejected the command or reported a fault", response)
         }
         return CommandReceiveSuccess(response)
     }
@@ -111,15 +110,8 @@ class Session(
         val data = parseKeys(arrayOf(RESPONSE_PREFIX), decrypted.payload)[0]
         aapsLogger.info(LTag.PUMPBTCOMM, "Received decrypted response: ${data.toHex()} in packet: $decrypted")
 
-        // TODO verify length
-
-        // val uniqueId = data.copyOfRange(0, 4)
-        // val lenghtAndSequenceNumber = data.copyOfRange(4, 6)
+        if (commandSigner != null) validateOmnipod5Response(data, lastCommandSequence)
         val payload = data.copyOfRange(6, data.size - 2)
-        // val crc = data.copyOfRange(data.size - 2, data.size)
-
-        // TODO validate uniqueId, sequenceNumber and crc
-
         return ResponseUtil.parseResponse(payload)
     }
 
@@ -145,8 +137,9 @@ class Session(
 
         aapsLogger.debug(LTag.PUMPBTCOMM, "Sending command: ${wrapped.toHex()}")
 
+        val signer = commandSigner?.takeIf { cmd.commandType in SIGNED_COMMAND_TYPES }
         val msg = MessagePacket(
-            type = MessageType.ENCRYPTED,
+            type = if (signer != null) MessageType.ENCRYPTED_SIGNED else MessageType.ENCRYPTED,
             sequenceNumber = sessionKeys.msgSequenceNumber,
             source = ids.myId,
             destination = ids.podId,
@@ -154,7 +147,11 @@ class Session(
             eqos = 1
         )
 
-        return enDecrypt.encrypt(msg)
+        val encrypted = enDecrypt.encrypt(msg)
+        if (signer == null) return encrypted
+        val signature = signer.signRaw(encrypted.asByteArray())
+        require(signature.size == 64) { "Invalid Omnipod 5 command signature length" }
+        return encrypted.copy(signatureData = signature)
     }
 
     companion object {
@@ -164,5 +161,14 @@ class Session(
         private const val RESPONSE_PREFIX = "0.0="
 
         private const val MAX_TRIES = 4
+
+        private val SIGNED_COMMAND_TYPES = setOf(
+            CommandType.PROGRAM_BASAL,
+            CommandType.PROGRAM_TEMP_BASAL,
+            CommandType.PROGRAM_BOLUS,
+            CommandType.PROGRAM_INSULIN,
+            CommandType.DEACTIVATE,
+            CommandType.STOP_DELIVERY
+        )
     }
 }

@@ -32,7 +32,7 @@ class O5CertificateStore(
     private val aapsLogger: AAPSLogger,
     private val p256KeyGenerator: P256KeyGenerator,
     controllerId: Long
-) {
+) : CommandSigner {
 
     val registration: O5RegistrationData =
         O5RegistrationData.get(controllerId)
@@ -68,7 +68,7 @@ class O5CertificateStore(
     }
 
     /** Sign [data] with the secondary key; returns the raw signature (r || s, 64 bytes). */
-    fun signRaw(data: ByteArray): ByteArray {
+    override fun signRaw(data: ByteArray): ByteArray {
         val privateKey = P256Codec.decodePrivateKey(signingPrivateKeyRaw)
         val signature = Signature.getInstance(SIGNATURE_ALGORITHM)
         signature.initSign(privateKey)
