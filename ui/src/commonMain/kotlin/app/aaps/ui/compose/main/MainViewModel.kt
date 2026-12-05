@@ -906,7 +906,7 @@ class MainViewModel(
         when (action) {
             is ConfirmableAction.ExecuteAutomation       -> {
                 val event = automation.findEventById(action.automationId) ?: return@launch
-                viewModelScope.launch { automation.processEvent(event) }
+                viewModelScope.launch { automation.processEvent(event, userInitiated = true) }
             }
 
             is ConfirmableAction.DeactivateScene         ->

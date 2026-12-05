@@ -18,7 +18,8 @@ interface Automation {
     val executionEnabled: Boolean
 
     fun findEventById(id: String): AutomationEvent?
-    suspend fun processEvent(someEvent: AutomationEvent)
+    /** A user-initiated run skips the automatic trigger and still checks action preconditions. */
+    suspend fun processEvent(someEvent: AutomationEvent, userInitiated: Boolean = false)
 
     /**
      * Create new Automation event to remind the user to bolus

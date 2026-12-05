@@ -606,12 +606,12 @@ class AutomationRuntime(
         // change a definition persists it where it happens (processEvent, remove).
     }
 
-    override suspend fun processEvent(someEvent: AutomationEvent) {
-        runEvent(someEvent as AutomationEventObject)
+    override suspend fun processEvent(someEvent: AutomationEvent, userInitiated: Boolean) {
+        runEvent(someEvent as AutomationEventObject, userInitiated)
     }
 
-    /** Runs the actions of [event] when its conditions are true. Returns true when they ran. */
-    private suspend fun runEvent(event: AutomationEventObject): Boolean {
+    /** Runs actions if their preconditions hold and the trigger is satisfied or the run was requested by the user. */
+    private suspend fun runEvent(event: AutomationEventObject, userInitiated: Boolean = false): Boolean {
         if (!config.APS) return false // execution is master-only — guards every UI entry point (wear, quick launch, scenes, run-now)
 
         // A rule with an action that cannot run is switched off here, before any of it runs, rather
@@ -631,7 +631,7 @@ class AutomationRuntime(
             return false
         }
 
-        if (event.canRun() && event.preconditionCanRun()) {
+        if ((userInitiated || event.canRun()) && event.preconditionCanRun()) {
             val actions = event.actions
             for (action in actions) {
                 action.title = event.title

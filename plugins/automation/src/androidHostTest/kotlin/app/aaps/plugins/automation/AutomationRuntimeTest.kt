@@ -7,11 +7,13 @@ import app.aaps.core.interfaces.automation.AutomationEvent
 import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.location.LocationServiceController
 import app.aaps.core.interfaces.logging.UserEntryLogger
+import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.receivers.ReceiverStatusStore
 import app.aaps.core.interfaces.scenes.SceneAutomationApi
 import app.aaps.plugins.automation.actions.Action
 import app.aaps.plugins.automation.triggers.TriggerConnector
 import app.aaps.plugins.automation.triggers.TriggerDeps
+import app.aaps.plugins.automation.triggers.TriggerDummy
 import app.aaps.plugins.automation.triggers.TriggerFactory
 import app.aaps.plugins.automation.triggers.TriggerLocation
 import app.aaps.shared.tests.TestBaseWithProfile
@@ -115,6 +117,50 @@ class AutomationRuntimeTest : TestBaseWithProfile() {
         val event = eventFactory.newEvent().apply { actions.add(action) }
         automationRuntime.processEvent(event)
         verifyNoInteractions(action) // guard returned before the actions loop
+    }
+
+    @Test
+    fun `a user initiated run can execute with an unmet trigger`() = runTest {
+        whenever(config.APS).thenReturn(true)
+        val result = mock<PumpEnactResult>()
+        whenever(result.success).thenReturn(true)
+        whenever(result.comment).thenReturn("")
+        val action = mock<Action>()
+        whenever(action.isValid()).thenReturn(true)
+        whenever(action.shortDescription()).thenReturn("test action")
+        whenever(action.doAction()).thenReturn(result)
+
+        automationRuntime.processEvent(eventWithUnmetTrigger(action), userInitiated = true)
+
+        verify(action).doAction()
+    }
+
+    @Test
+    fun `a non-user run still requires the trigger`() = runTest {
+        whenever(config.APS).thenReturn(true)
+        val action = mock<Action>()
+        whenever(action.isValid()).thenReturn(true)
+
+        automationRuntime.processEvent(eventWithUnmetTrigger(action))
+
+        verify(action, never()).doAction()
+    }
+
+    @Test
+    fun `a user initiated run still requires action preconditions`() = runTest {
+        whenever(config.APS).thenReturn(true)
+        val action = mock<Action>()
+        whenever(action.isValid()).thenReturn(true)
+        whenever(action.precondition).thenReturn(TriggerDummy(triggerDeps, shouldRun = false))
+
+        automationRuntime.processEvent(eventWithUnmetTrigger(action), userInitiated = true)
+
+        verify(action, never()).doAction()
+    }
+
+    private fun eventWithUnmetTrigger(action: Action) = eventFactory.newEvent().apply {
+        trigger = TriggerConnector(triggerDeps).also { it.list.add(TriggerDummy(triggerDeps, shouldRun = false)) }
+        actions.add(action)
     }
 
     @Test
