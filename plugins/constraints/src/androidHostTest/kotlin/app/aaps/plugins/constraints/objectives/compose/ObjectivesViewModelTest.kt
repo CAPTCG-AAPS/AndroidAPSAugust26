@@ -1,6 +1,7 @@
 package app.aaps.plugins.constraints.objectives.compose
 
 import androidx.lifecycle.viewModelScope
+import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.receivers.ReceiverStatusStore
@@ -57,6 +58,7 @@ internal class ObjectivesViewModelTest {
     @Mock private lateinit var aapsLogger: AAPSLogger
     @Mock private lateinit var uel: UserEntryLogger
     @Mock private lateinit var preferences: Preferences
+    @Mock private lateinit var config: Config
 
     private val dispatcher = StandardTestDispatcher()
     private lateinit var sut: ObjectivesViewModel
@@ -75,13 +77,15 @@ internal class ObjectivesViewModelTest {
             BooleanNonKey.ObjectivesReconnectUsed, BooleanNonKey.ObjectivesTempTargetUsed,
             BooleanNonKey.ObjectivesLoopUsed, BooleanNonKey.ObjectivesScaleUsed
         ).forEach { whenever(preferences.observe(it)).thenReturn(MutableStateFlow(false)) }
-        sut = ObjectivesViewModel(
-            objectivesPlugin, rxBus, rh, dateUtil, sntpClient, receiverStatusStore, aapsLogger, uel, preferences
-        )
+        sut = createViewModel()
         // Before anything runs: on Dispatchers.Default the state update outlived the test, read cleared mocks and
         // failed the next runTest of the module on CI.
         sut.computeDispatcher = dispatcher
     }
+
+    private fun createViewModel() = ObjectivesViewModel(
+        objectivesPlugin, rxBus, rh, dateUtil, sntpClient, receiverStatusStore, aapsLogger, uel, preferences, config
+    )
 
     @AfterEach
     fun tearDown() {
@@ -95,8 +99,21 @@ internal class ObjectivesViewModelTest {
         val state = sut.uiState.value
         assertThat(state.objectives).isEmpty()
         assertThat(state.isFakeMode).isFalse()
+        assertThat(state.showDebugControls).isFalse()
         assertThat(state.confirmUnstartDialog).isNull()
         assertThat(sut.scrollToIndex.value).isEqualTo(-1)
+    }
+
+    @Test
+    fun `engineering mode shows objective debug controls with fake mode off initially`() {
+        whenever(config.isEngineeringMode()).thenReturn(true)
+        val engineeringViewModel = createViewModel()
+        try {
+            assertThat(engineeringViewModel.uiState.value.showDebugControls).isTrue()
+            assertThat(engineeringViewModel.uiState.value.isFakeMode).isFalse()
+        } finally {
+            engineeringViewModel.viewModelScope.cancel()
+        }
     }
 
     /**
@@ -108,7 +125,7 @@ internal class ObjectivesViewModelTest {
     fun `the first update runs when the view model is built on the main thread`() {
         oneObjective()
         Dispatchers.setMain(UnconfinedTestDispatcher())
-        val onMain = ObjectivesViewModel(objectivesPlugin, rxBus, rh, dateUtil, sntpClient, receiverStatusStore, aapsLogger, uel, preferences)
+        val onMain = createViewModel()
         try {
             val state = runBlocking { withTimeout(5_000) { onMain.uiState.first { it.objectives.isNotEmpty() } } }
             assertThat(state.objectives).hasSize(1)
