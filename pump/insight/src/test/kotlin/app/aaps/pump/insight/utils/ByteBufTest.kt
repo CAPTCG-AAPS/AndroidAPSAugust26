@@ -108,4 +108,19 @@ class ByteBufTest : TestBase() {
 
     }
 
+    @Test
+    fun testPutASCIIEncoding() {
+        val sut = ByteBuf(32)
+        sut.putASCII("ABC", 3)
+
+        assertThat(sut.bytes).isEqualTo(byteArrayOf(65, 0, 66, 0, 67, 0, 0))
+    }
+
+    @Test
+    fun testPutEmptyASCII() {
+        val sut = ByteBuf(32)
+        sut.putASCII("", 0)
+
+        assertThat(sut.bytes).isEqualTo(byteArrayOf(0))
+    }
 }

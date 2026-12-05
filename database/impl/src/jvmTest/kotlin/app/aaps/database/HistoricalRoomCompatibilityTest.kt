@@ -45,7 +45,7 @@ class HistoricalRoomCompatibilityTest {
                 database.close()
             }
 
-            verifyStoredRecord(path)
+            verifyStoredRecord(path, inhaled = false)
         } finally {
             directory.toFile().deleteRecursively()
         }
@@ -68,7 +68,7 @@ class HistoricalRoomCompatibilityTest {
                 database.close()
             }
 
-            verifyStoredRecord(path)
+            verifyStoredRecord(path, inhaled = true)
 
             BundledSQLiteDriver().open(path).use { connection ->
                 connection.prepare(
@@ -150,11 +150,41 @@ class HistoricalRoomCompatibilityTest {
                     "18000000, 4500000, 1.0$extraValue)"
             )
 
+            connection.execSQL(
+                "INSERT INTO profileSwitches " +
+                    "(version, dateCreated, isValid, timestamp, " +
+                    "utcOffset, basalBlocks, isfBlocks, icBlocks, " +
+                    "targetBlocks, glucoseUnit, profileName, " +
+                    "timeshift, percentage, duration, nightscoutId, " +
+                    "insulinLabel, insulinEndTime, insulinPeakTime, " +
+                    "concentration$extraColumn) " +
+                    "VALUES (1, 0, 1, 2000, 0, '[]', '[]', '[]', " +
+                    "'[]', 'MGDL', 'Synthetic profile', 0, 100, 0, " +
+                    "'synthetic-ps', 'Synthetic insulin', " +
+                    "18000000, 4500000, 1.0$extraValue)"
+            )
+
+            connection.execSQL(
+                "INSERT INTO effectiveProfileSwitches " +
+                    "(version, dateCreated, isValid, timestamp, " +
+                    "utcOffset, basalBlocks, isfBlocks, icBlocks, " +
+                    "targetBlocks, glucoseUnit, originalProfileName, " +
+                    "originalCustomizedName, originalTimeshift, " +
+                    "originalPercentage, originalDuration, originalEnd, " +
+                    "nightscoutId, insulinLabel, insulinEndTime, " +
+                    "insulinPeakTime, concentration$extraColumn) " +
+                    "VALUES (1, 0, 1, 3000, 0, '[]', '[]', '[]', " +
+                    "'[]', 'MGDL', 'Synthetic profile', " +
+                    "'Synthetic profile', 0, 100, 0, 0, " +
+                    "'synthetic-eps', 'Synthetic insulin', " +
+                    "18000000, 4500000, 1.0$extraValue)"
+            )
+
             connection.execSQL("PRAGMA user_version = 36")
         }
     }
 
-    private fun verifyStoredRecord(path: String) {
+    private fun verifyStoredRecord(path: String, inhaled: Boolean) {
         BundledSQLiteDriver().open(path).use { connection ->
             connection.prepare(
                 "SELECT nightscoutId, insulinLabel, insulinEndTime, " +
@@ -170,6 +200,20 @@ class HistoricalRoomCompatibilityTest {
                 assertTrue(!it.step())
             }
 
+            for ((table, id) in listOf("profileSwitches" to "synthetic-ps", "effectiveProfileSwitches" to "synthetic-eps")) {
+                connection.prepare(
+                    "SELECT nightscoutId, insulinLabel, insulinEndTime, insulinPeakTime, concentration, isInhaled FROM $table"
+                ).use {
+                    assertTrue(it.step())
+                    assertEquals(id, it.getText(0))
+                    assertEquals("Synthetic insulin", it.getText(1))
+                    assertEquals(18000000L, it.getLong(2))
+                    assertEquals(4500000L, it.getLong(3))
+                    assertEquals(1.0, it.getDouble(4))
+                    assertEquals(if (inhaled) 1L else 0L, it.getLong(5))
+                    assertTrue(!it.step())
+                }
+            }
             connection.prepare("PRAGMA user_version").use {
                 assertTrue(it.step())
                 assertEquals(37L, it.getLong(0))
