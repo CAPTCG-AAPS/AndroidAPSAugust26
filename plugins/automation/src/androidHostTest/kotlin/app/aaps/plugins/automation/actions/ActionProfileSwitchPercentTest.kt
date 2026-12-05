@@ -64,6 +64,15 @@ class ActionProfileSwitchPercentTest : ActionsTestBase() {
         assertThat(sut.hasDialog()).isTrue()
     }
 
+    @Test fun acceptsUpTo150Percent() {
+        sut.duration = InputDuration(30, InputDuration.TimeUnit.MINUTES)
+        sut.pct = InputPercent(150.0)
+        assertThat(sut.isValid()).isTrue()
+
+        sut.pct = InputPercent(151.0)
+        assertThat(sut.isValid()).isFalse()
+    }
+
     @Test fun toJSONTest() = runTest {
         sut.pct = InputPercent(100.0)
         sut.duration = InputDuration(30, InputDuration.TimeUnit.MINUTES)
