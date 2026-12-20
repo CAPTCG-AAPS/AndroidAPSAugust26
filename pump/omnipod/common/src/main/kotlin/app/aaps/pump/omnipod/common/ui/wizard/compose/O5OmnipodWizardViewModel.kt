@@ -361,6 +361,11 @@ class O5OmnipodWizardViewModel @AssistedInject constructor(
                 timestamp = System.currentTimeMillis(), type = TE.Type.INSULIN_CHANGE, pumpType = PumpType.OMNIPOD_5, pumpSerial = serial
             )
             notificationManager.dismiss(NotificationId.OMNIPOD_POD_NOT_ATTACHED)
+            // The new pod is running its basal program. Clear any temp basal carried over
+            // from before activation so it cannot affect the new pod's basal tracking.
+            podStateManager.activeTempBasalStartTime = null
+            podStateManager.activeTempBasalRate = null
+            podStateManager.activeTempBasalDurationMinutes = null
             podStateManager.activationProgress = ActivationProgress.COMPLETED
             // Baseline for basal-drift tracking (see O5PodStateManager.cumulativeBolusPulsesDelivered's
             // doc comment) - excludes the priming/cannula-insertion bolus pulses already delivered

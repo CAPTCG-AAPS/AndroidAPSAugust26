@@ -7,9 +7,11 @@ import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.insulin.InsulinManager
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.notifications.NotificationManager
+import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileRepository
 import app.aaps.core.interfaces.pump.PumpEnactResult
+import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.resources.ResourceHelper
@@ -17,29 +19,35 @@ import app.aaps.core.interfaces.rx.AapsSchedulers
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlarmType
+import app.aaps.pump.omnipod.common.bledriver.pod.state.InMemoryO5PodStateManager
 import app.aaps.pump.omnipod.common.bledriver.pod.state.O5PodStateManager
 import com.google.common.truth.Truth.assertThat
+import io.reactivex.rxjava3.schedulers.Schedulers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 
 /**
  * Mirrors [app.aaps.pump.omnipod.dash.ui.wizard.compose.DashOmnipodWizardViewModelTest]'s
  * pattern for O5's concrete [O5OmnipodWizardViewModel] - covers the synchronous,
  * pure wizard-navigation and selection logic inherited from
- * [OmnipodWizardViewModel] plus the O5-specific overrides. `doInitializePod()`/
- * `doInsertCannula()`/`doDeactivatePod()` are RxJava-heavy BLE flows deliberately not
- * exercised here, same scoping choice Dash's own test makes.
+ * [OmnipodWizardViewModel] plus O5-specific behavior, including activation finalization
+ * after cannula insertion has been confirmed.
  *
  * The VM's `init{}` launches a coroutine via `viewModelScope`. A `StandardTestDispatcher`
  * as Main defers that coroutine (no `advanceUntilIdle()` here), so construction stays
@@ -69,12 +77,15 @@ internal class O5OmnipodWizardViewModelTest {
     fun setUp() {
         MockitoAnnotations.openMocks(this)
         Dispatchers.setMain(StandardTestDispatcher())
-        sut = O5OmnipodWizardViewModel(
-            bleManager, podStateManager, preferences, rh, commandQueue,
+        sut = createViewModel(podStateManager)
+    }
+
+    private fun createViewModel(state: O5PodStateManager) =
+        O5OmnipodWizardViewModel(
+            bleManager, state, preferences, rh, commandQueue,
             notificationManager, pumpSync, insulinManager, persistenceLayer,
             profileFunction, profileRepository, pumpEnactResultProvider, logger, aapsSchedulers, mock()
         )
-    }
 
     @AfterEach
     fun tearDown() = Dispatchers.resetMain()
@@ -92,6 +103,42 @@ internal class O5OmnipodWizardViewModelTest {
         assertThat(sut.showInsulinStep).isFalse()
         assertThat(sut.siteLocation.value).isEqualTo(TE.Location.NONE)
         assertThat(sut.siteArrow.value).isEqualTo(TE.Arrow.NONE)
+    }
+
+    @Test
+    fun `activation clears stale temp basal state after cannula insertion`() {
+        val state = InMemoryO5PodStateManager().apply {
+            podId = 12345L
+            activationProgress = ActivationProgress.CANNULA_INSERTED
+            activeTempBasalStartTime = 1_000L
+            activeTempBasalRate = 0.0
+            activeTempBasalDurationMinutes = 4_800
+        }
+        val profile = mock<PumpProfile>()
+        whenever(profile.getBasalValues()).thenReturn(arrayOf(Profile.ProfileValue(0, 1.0)))
+        runBlocking {
+            whenever(pumpSync.expectedPumpState()).thenReturn(PumpSync.PumpState(null, null, null, profile, "12345"))
+        }
+        val success = mock<PumpEnactResult>()
+        whenever(pumpEnactResultProvider()).thenReturn(success)
+        whenever(success.success(true)).thenReturn(success)
+        whenever(success.success).thenReturn(true)
+        whenever(aapsSchedulers.io).thenReturn(Schedulers.trampoline())
+        whenever(aapsSchedulers.main).thenReturn(Schedulers.trampoline())
+
+        val wizard = createViewModel(state)
+        wizard.moveToStep(OmnipodWizardStep.INSERT_CANNULA)
+        wizard.executeAction()
+        val result = runBlocking {
+            withTimeout(5_000) { wizard.actionState.first { it is ActionState.Success || it is ActionState.Error } }
+        }
+
+        assertThat(result).isEqualTo(ActionState.Success(success))
+        assertThat(state.activationProgress).isEqualTo(ActivationProgress.COMPLETED)
+        assertThat(state.activeTempBasalStartTime).isNull()
+        assertThat(state.activeTempBasalRate).isNull()
+        assertThat(state.activeTempBasalDurationMinutes).isNull()
+        verifyNoInteractions(bleManager)
     }
 
     @Test
