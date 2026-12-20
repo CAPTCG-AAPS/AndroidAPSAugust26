@@ -803,6 +803,22 @@ class O5PumpPlugin @Inject constructor(
             false
         }
 
+    /**
+     * A lost programming command can look accepted if it reused the pod's last four-bit sequence.
+     * A fresh status read advances the message sequence before the new command is recorded or sent.
+     */
+    private fun avoidSequenceClash() {
+        if (!hasSequenceClash()) return
+        check(readStatusForRecovery() && !hasSequenceClash()) {
+            "Could not obtain a distinct Omnipod 5 programming sequence"
+        }
+    }
+
+    private fun hasSequenceClash(): Boolean {
+        val last = podStateManager.sequenceNumberOfLastProgrammingCommand ?: return false
+        return (podStateManager.msgSequenceNumber.toInt() and 0x0f) == (last.toInt() and 0x0f)
+    }
+
     private fun unresolvedDoseResult(): PumpEnactResult =
         pumpEnactResultProvider().success(false).enacted(false)
             .comment(rh.gs(R.string.omnipod_5_error_unresolved_dose_pending))
@@ -857,6 +873,7 @@ class O5PumpPlugin @Inject constructor(
                 // Suspending to write the new basal makes the pod beep at once unless we silence
                 // it. Gate that beep on the basal-beep setting, the same way Dash does -
                 // otherwise every profile change beeps even with beeps turned off.
+                avoidSequenceClash()
                 val cmd = SuspendDeliveryCommand.Builder()
                     .setUniqueId(requirePodId())
                     .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
@@ -872,6 +889,7 @@ class O5PumpPlugin @Inject constructor(
                 podStateManager.suspendAlertsEnabled = true
             }
 
+            avoidSequenceClash()
             podStateManager.pendingDoseCommand = O5PodStateManager.PendingDoseCommand(
                 type = O5PodStateManager.PendingDoseType.BASAL_PROGRAM,
                 startedAt = System.currentTimeMillis(),
@@ -986,6 +1004,15 @@ class O5PumpPlugin @Inject constructor(
                     .comment(rh.gs(R.string.omnipod_5_error_bolus_already_in_progress))
             }
 
+            try {
+                avoidSequenceClash()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                aapsLogger.warn(LTag.PUMP, "O5 bolus was withheld because the programming sequence could not be refreshed", e)
+                return pumpEnactResultProvider().success(false).enacted(false).bolusDelivered(0.0)
+                    .comment(rh.gs(app.aaps.core.ui.R.string.pump_unreachable))
+            }
             val bolusBeepsKey = if (detailedBolusInfo.bolusType == BS.Type.SMB) OmnipodBooleanPreferenceKey.SmbBeepsEnabled
             else OmnipodBooleanPreferenceKey.BolusBeepsEnabled
             val bolusBeeps = preferences.get(bolusBeepsKey)
@@ -1265,6 +1292,7 @@ class O5PumpPlugin @Inject constructor(
             if (podStateManager.deliveryStatus?.tempBasalActive() == true) {
                 cancelActiveTempBasal()
             }
+            avoidSequenceClash()
             val tempBasalBeeps = preferences.get(OmnipodBooleanPreferenceKey.TbrBeepsEnabled)
             val startedAt = System.currentTimeMillis()
             podStateManager.pendingDoseCommand = O5PodStateManager.PendingDoseCommand(
@@ -1331,6 +1359,7 @@ class O5PumpPlugin @Inject constructor(
     }
 
     private suspend fun cancelActiveTempBasal() {
+        avoidSequenceClash()
         podStateManager.pendingDoseCommand = O5PodStateManager.PendingDoseCommand(
             type = O5PodStateManager.PendingDoseType.TEMP_BASAL_CANCEL,
             startedAt = System.currentTimeMillis(),
@@ -1457,6 +1486,7 @@ class O5PumpPlugin @Inject constructor(
 
     private suspend fun suspendDelivery(): PumpEnactResult {
         val result = try {
+            avoidSequenceClash()
             val cmd = SuspendDeliveryCommand.Builder()
                 .setUniqueId(requirePodId())
                 .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
@@ -1668,6 +1698,15 @@ class O5PumpPlugin @Inject constructor(
         }
         if (podStateManager.deliveryStatus?.bolusDeliveringActive() == true) {
             aapsLogger.info(LTag.PUMP, "O5 basal correction skipped: bolus already in progress")
+            return pumpEnactResultProvider().success(false).enacted(false)
+        }
+
+        try {
+            avoidSequenceClash()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            aapsLogger.warn(LTag.PUMP, "O5 basal correction withheld because the programming sequence could not be refreshed", e)
             return pumpEnactResultProvider().success(false).enacted(false)
         }
 

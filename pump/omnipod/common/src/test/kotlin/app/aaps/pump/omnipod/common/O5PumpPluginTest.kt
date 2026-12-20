@@ -88,6 +88,8 @@ class O5PumpPluginTest : TestBaseWithProfile() {
 
     @BeforeEach
     fun setup() {
+        // No programming sequence is known until a test supplies one from the pod.
+        whenever(podStateManager.sequenceNumberOfLastProgrammingCommand).thenReturn(null)
         plugin = O5PumpPlugin(
             aapsLogger, rh, preferences, commandQueue, bleManager, podStateManager, pumpSync,
             notificationManager, pumpEnactResultProvider, bolusProgressData, protectionCheck, blePreCheck, config
@@ -1057,6 +1059,29 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         runBlocking { plugin.setTempBasalAbsolute(1.0, 30, false, PumpSync.TemporaryBasalType.NORMAL) }
 
         verify(bleManager, atLeast(1)).connect()
+    }
+
+    @Test
+    fun `a failed status read on a sequence collision leaves the bolus unsent and unrecorded`() = runBlocking<Unit> {
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.msgSequenceNumber).thenReturn(0x24.toByte())
+        whenever(podStateManager.sequenceNumberOfLastProgrammingCommand).thenReturn(4.toShort())
+        whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.BASAL_ACTIVE)
+        whenever(podStateManager.reservoirPulsesRemaining).thenReturn(800)
+        whenever(bleManager.connect()).thenReturn(Observable.empty())
+        whenever(rh.gs(app.aaps.core.ui.R.string.pump_unreachable)).thenReturn("Pump unreachable")
+        whenever(bleManager.sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class)))
+            .thenReturn(Observable.error(IllegalStateException("Lost status reply")))
+
+        val result = plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = 1.0 })
+
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isFalse()
+        assertThat(result.bolusDelivered).isEqualTo(0.0)
+        verify(bleManager).sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))
+        verify(bleManager, never()).sendCommand(argThat<Command> { this is ProgramBolusCommand }, any())
+        verify(podStateManager, never()).pendingDoseCommand = anyOrNull()
+        verify(pumpSync, never()).syncBolusWithPumpId(any<Long>(), any(), any(), any<Long>(), any(), any<String>())
     }
 
     @Test
