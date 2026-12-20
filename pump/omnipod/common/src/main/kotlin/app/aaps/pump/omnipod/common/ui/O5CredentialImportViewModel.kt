@@ -33,7 +33,8 @@ sealed interface ImportResult {
 @ViewModelKey
 class O5CredentialImportViewModel @Inject constructor(
     private val storage: SecureO5RegistrationStorage,
-    private val preferences: Preferences
+    private val preferences: Preferences,
+    private val claimClient: O5CredentialClaimClient
 ) : ViewModel() {
 
     private val input = MutableStateFlow("")
@@ -70,7 +71,7 @@ class O5CredentialImportViewModel @Inject constructor(
         result.value = ImportResult.None
         viewModelScope.launch {
             try {
-                when (val response = withContext(Dispatchers.IO) { O5CredentialClaimClient().claim(value, deviceId()) }) {
+                when (val response = withContext(Dispatchers.IO) { claimClient.claim(value, deviceId()) }) {
                     is O5CredentialClaimClient.ClaimResult.Success -> if (importCredential(response.credential)) token.compareAndSet(value, "")
                     is O5CredentialClaimClient.ClaimResult.Failure -> importFailed(response.message)
                 }

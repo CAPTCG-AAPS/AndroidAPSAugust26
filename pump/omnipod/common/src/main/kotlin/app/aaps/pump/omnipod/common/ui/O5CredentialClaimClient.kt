@@ -2,6 +2,7 @@ package app.aaps.pump.omnipod.common.ui
 
 import com.google.gson.JsonParser
 import com.google.gson.JsonObject
+import dev.zacsweers.metro.Inject
 import java.net.HttpURLConnection
 import java.net.URI
 
@@ -10,7 +11,7 @@ class O5CredentialClaimClient internal constructor(
     private val openConnection: (URI) -> HttpURLConnection
 ) {
 
-    constructor() : this({ it.toURL().openConnection() as HttpURLConnection })
+    @Inject constructor() : this({ it.toURL().openConnection() as HttpURLConnection })
 
     sealed interface ClaimResult {
         class Success(val credential: String) : ClaimResult
