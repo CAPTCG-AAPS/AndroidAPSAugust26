@@ -17,6 +17,11 @@ import app.aaps.pump.omnipod.common.bledriver.comm.pair.O5RegistrationData
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
+import app.aaps.pump.omnipod.common.bledriver.pod.command.GetStatusCommand
+import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBeepsCommand
+import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBolusCommand
+import app.aaps.pump.omnipod.common.bledriver.pod.command.StopDeliveryCommand
+import app.aaps.pump.omnipod.common.bledriver.pod.response.DefaultStatusResponse
 import app.aaps.pump.omnipod.common.bledriver.pod.command.base.Command
 import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
@@ -49,6 +54,7 @@ import org.mockito.kotlin.argThat
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.atLeast
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -827,6 +833,105 @@ class O5PumpPluginTest : TestBaseWithProfile() {
 
         assertThat(result.success).isFalse()
         assertThat(result.enacted).isFalse()
+    }
+
+    @Test
+    fun `a test beep does not overwrite the sequence of a pending dose`() {
+        whenever(podStateManager.pendingDoseCommand).thenReturn(pendingBolus(sequenceNumber = 4))
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(bleManager.connect()).thenReturn(Observable.empty())
+        whenever(bleManager.sendCommand(any(), any())).thenReturn(Observable.error(IllegalStateException("Lost status")))
+
+        assertThat(plugin.executeCustomCommand(CommandPlayTestBeep()).success).isFalse()
+
+        verify(bleManager).sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))
+        verify(bleManager, never()).sendCommand(argThat<Command> { this is ProgramBeepsCommand }, any())
+    }
+
+    @Test
+    fun `a stop sequence from a previous attempt settles the stopped bolus`() = runBlocking {
+        whenever(podStateManager.pendingDoseCommand).thenReturn(
+            pendingBolus(sequenceNumber = 4).copy(bolusStopSequences = listOf(9, 12))
+        )
+        whenever(podStateManager.sequenceNumberOfLastProgrammingCommand).thenReturn(9)
+        whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.BASAL_ACTIVE)
+        whenever(podStateManager.bolusPulsesRemaining).thenReturn(40)
+        whenever(podStateManager.podId).thenReturn(9999L)
+
+        plugin.reconcilePendingDose()
+
+        verify(podStateManager).completeBolus(1_000L, 3.0, 1.0, 20)
+    }
+
+    @Test
+    fun `a stopped bolus settles from the stop reply after the bolus reply and status are lost`() = runBlocking {
+        var pending: O5PodStateManager.PendingDoseCommand? = null
+        var lastSequence: Short? = null
+        var nextSequence: Byte = 4
+        var remaining: Short? = null
+        val sent = mutableListOf<Command>()
+        whenever(podStateManager.pendingDoseCommand).thenAnswer { pending }
+        doAnswer { pending = it.getArgument(0); Unit }.whenever(podStateManager).pendingDoseCommand = anyOrNull()
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.msgSequenceNumber).thenAnswer { nextSequence }
+        whenever(podStateManager.sequenceNumberOfLastProgrammingCommand).thenAnswer { lastSequence }
+        whenever(podStateManager.bolusPulsesRemaining).thenAnswer { remaining }
+        whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.BASAL_ACTIVE)
+        whenever(podStateManager.reservoirPulsesRemaining).thenReturn(250)
+        whenever(bleManager.connect()).thenReturn(Observable.empty())
+        val status = mock<DefaultStatusResponse>()
+        whenever(bleManager.sendCommand(any(), any())).thenAnswer {
+            val command = it.getArgument<Command>(0)
+            sent += command
+            when (command) {
+                is ProgramBolusCommand -> Observable.defer {
+                    plugin.stopBolusDelivering()
+                    nextSequence = 9
+                    Observable.just<PodEvent>(PodEvent.CommandSendNotConfirmed(command))
+                        .concatWith(Observable.error(IllegalStateException("Lost bolus reply")))
+                }
+                is GetStatusCommand -> Observable.error<PodEvent>(IllegalStateException("Lost status reply"))
+                is StopDeliveryCommand -> Observable.defer {
+                    lastSequence = 9
+                    remaining = 40
+                    Observable.just<PodEvent>(PodEvent.ResponseReceived(command, status))
+                }
+                else -> error("Unexpected command")
+            }
+        }
+        doAnswer { pending = null; Unit }.whenever(podStateManager).completeBolus(any(), any(), any(), anyOrNull())
+
+        plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = 3.0 })
+
+        assertThat(sent.map { it.javaClass }).containsExactly(
+            ProgramBolusCommand::class.java, GetStatusCommand::class.java, StopDeliveryCommand::class.java
+        ).inOrder()
+        verify(podStateManager).completeBolus(any(), eq(3.0), eq(1.0), eq(20.toShort()))
+        assertThat(pending).isNull()
+    }
+
+    @Test
+    fun `a lost temp basal cancel reply reads fresh status before reporting success`() = runBlocking {
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.TEMP_BASAL_ACTIVE)
+        whenever(bleManager.connect()).thenReturn(Observable.empty())
+        val status = mock<DefaultStatusResponse>()
+        whenever(bleManager.sendCommand(any(), any())).thenAnswer {
+            when (val command = it.getArgument<Command>(0)) {
+                is StopDeliveryCommand -> Observable.error<PodEvent>(IllegalStateException("Lost reply"))
+                is GetStatusCommand -> Observable.defer {
+                    whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.BASAL_ACTIVE)
+                    Observable.just<PodEvent>(PodEvent.ResponseReceived(command, status))
+                }
+                else -> error("Unexpected command")
+            }
+        }
+
+        val result = plugin.cancelTempBasal(enforceNew = false)
+
+        assertThat(result.success).isTrue()
+        assertThat(result.enacted).isTrue()
+        verify(podStateManager).pendingDoseCommand = null
     }
 
     @Test

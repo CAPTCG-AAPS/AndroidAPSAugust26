@@ -204,8 +204,15 @@ interface O5PodStateManager {
         /** Sticky: set once the pod's delivery status showed the dose running. The sequence-number
          *  check alone can read as "not received" on a later pass, which would wrongly discard a
          *  dose the pod really is delivering. */
-        val confirmedByStatus: Boolean = false
-    ) : Serializable
+        val confirmedByStatus: Boolean = false,
+        /** Every attempted bolus stop may be the last programming command the pod accepted. */
+        val bolusStopSequences: List<Short>? = null
+    ) : Serializable {
+
+        internal fun matchesBolusStop(podSequence: Short?): Boolean =
+            type == PendingDoseType.BOLUS && podSequence != null &&
+                bolusStopSequences.orEmpty().any { (it.toInt() and 0xf) == (podSequence.toInt() and 0xf) }
+    }
 
     // -- read-only pod status, populated from VersionResponse / DefaultStatusResponse ----
 
