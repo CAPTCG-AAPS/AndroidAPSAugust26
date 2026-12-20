@@ -14,6 +14,7 @@ import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationId
+import app.aaps.pump.omnipod.common.bledriver.comm.pair.O5RegistrationData
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.plugin.PluginDescription
 import app.aaps.core.interfaces.pump.BlePreCheck
@@ -263,6 +264,9 @@ class O5PumpPlugin @Inject constructor(
             preferences.observe(OmnipodBooleanPreferenceKey.LowReservoirAlert).drop(1).map {},
             preferences.observe(OmnipodIntPreferenceKey.LowReservoirAlertUnits).drop(1).map {},
         ).collectResilient(newScope, aapsLogger, LTag.PUMP) { commandQueue.customCommand(CommandUpdateAlertConfiguration()) }
+        O5RegistrationData.registrationChanges.collectResilient(newScope, aapsLogger, LTag.PUMP) {
+            updateMissingCertificateAlert()
+        }
     }
 
     override suspend fun onStop() {
@@ -272,6 +276,7 @@ class O5PumpPlugin @Inject constructor(
             scope = null
             statusChecker = null
         }
+        notificationManager.dismiss(NotificationId.OMNIPOD_5_CERTIFICATE_MISSING)
     }
 
     // -- connection lifecycle -------------------------------------------------------------
@@ -389,6 +394,7 @@ class O5PumpPlugin @Inject constructor(
      * Internal (rather than private) to allow unit testing within this module.
      */
     internal fun updatePodWarnings() {
+        updateMissingCertificateAlert()
         if (System.currentTimeMillis() < nextPodWarningCheck) return
         nextPodWarningCheck = System.currentTimeMillis() + POD_WARNING_INTERVAL_MS
 
@@ -414,6 +420,19 @@ class O5PumpPlugin @Inject constructor(
             notificationManager.post(NotificationId.OMNIPOD_TIME_OUT_OF_SYNC, rh.gs(R.string.omnipod_common_error_time_out_of_sync))
         } else {
             notificationManager.dismiss(NotificationId.OMNIPOD_TIME_OUT_OF_SYNC)
+        }
+    }
+
+    internal fun updateMissingCertificateAlert() {
+        val controllerId = podStateManager.controllerId
+        val notification = NotificationId.OMNIPOD_5_CERTIFICATE_MISSING
+        if (controllerId != null && podStateManager.podId != null && podStateManager.ltk != null &&
+            !podStateManager.isPodKaput && !O5RegistrationData.contains(controllerId)
+        ) {
+            val formattedId = "0x" + controllerId.toString(16).uppercase().padStart(8, '0')
+            notificationManager.post(notification, TextRef.AndroidRes(R.string.omnipod_5_alert_certificate_missing, listOf(formattedId)))
+        } else {
+            notificationManager.dismiss(notification)
         }
     }
 

@@ -12,6 +12,8 @@ import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.notifications.NotificationId
+import app.aaps.core.keys.interfaces.TextRef
+import app.aaps.pump.omnipod.common.bledriver.comm.pair.O5RegistrationData
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
@@ -917,6 +919,30 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         whenever(podStateManager.isPodKaput).thenReturn(false)
 
         assertThat(plugin.isInitialized()).isTrue()
+    }
+
+    @Test
+    fun `missing certificate alert clears once the paired controller credential is installed`() {
+        val controllerId = 0x1234ABL
+        val alert = NotificationId.OMNIPOD_5_CERTIFICATE_MISSING
+        whenever(podStateManager.controllerId).thenReturn(controllerId)
+        whenever(podStateManager.podId).thenReturn(0x1234ACL)
+        whenever(podStateManager.ltk).thenReturn(ByteArray(16))
+        val credential = O5RegistrationData(controllerId, "", "", "", "")
+
+        try {
+            plugin.updateMissingCertificateAlert()
+            verify(notificationManager).post(
+                alert,
+                TextRef.AndroidRes(R.string.omnipod_5_alert_certificate_missing, listOf("0x001234AB"))
+            )
+
+            O5RegistrationData.install(credential)
+            plugin.updateMissingCertificateAlert()
+            verify(notificationManager).dismiss(alert)
+        } finally {
+            O5RegistrationData.remove(controllerId)
+        }
     }
 
     @Test

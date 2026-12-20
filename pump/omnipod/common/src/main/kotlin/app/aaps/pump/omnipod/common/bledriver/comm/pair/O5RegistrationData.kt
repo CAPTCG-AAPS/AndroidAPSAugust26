@@ -1,5 +1,9 @@
 package app.aaps.pump.omnipod.common.bledriver.comm.pair
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONException
 import org.json.JSONObject
 import java.util.Base64
@@ -57,11 +61,14 @@ data class O5RegistrationData(
         private val registry = ConcurrentHashMap<Long, O5RegistrationData>()
         private val sources = ConcurrentHashMap<Long, O5RegistrationSource>()
         private val random = Random()
+        private val registryRevision = MutableStateFlow(0L)
+        internal val registrationChanges: StateFlow<Long> = registryRevision.asStateFlow()
 
 
         fun install(value: O5RegistrationData, source: O5RegistrationSource = O5RegistrationSource.DOWNLOADED) {
             registry[value.controllerId] = value
             sources[value.controllerId] = source
+            registryRevision.update { it + 1 }
         }
 
         fun markSource(controllerId: Long, source: O5RegistrationSource) {
@@ -96,6 +103,7 @@ data class O5RegistrationData(
         fun remove(controllerId: Long) {
             registry.remove(controllerId)
             sources.remove(controllerId)
+            registryRevision.update { it + 1 }
         }
 
         /** Randomly picks an available O5 controllerId, or 0 if none is available. */
