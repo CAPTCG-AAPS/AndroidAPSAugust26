@@ -47,6 +47,14 @@ import app.aaps.pump.omnipod.common.bledriver.comm.pair.O5RegistrationData
 @Composable
 fun O5CredentialImportScreen(
     viewModel: O5CredentialImportViewModel
+) = O5CredentialImportScreen(viewModel) { onCredentialReceived, onLoadError, onUnsupported, modifier ->
+    O5CredentialWebPage(onCredentialReceived, onLoadError, onUnsupported, modifier)
+}
+
+@Composable
+internal fun O5CredentialImportScreen(
+    viewModel: O5CredentialImportViewModel,
+    webPage: O5CredentialPage
 ) {
     val inputText by viewModel.inputText.collectAsState()
     val tokenInput by viewModel.tokenInput.collectAsState()
@@ -60,7 +68,6 @@ fun O5CredentialImportScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             TextButton(onClick = { showSignIn = false }) { Text("Cancel") }
             O5CredentialWebViewScreen(
-
                 onCredentialReceived = { json ->
                     viewModel.importFromWebMessage(json)
                     showSignIn = false
@@ -69,10 +76,10 @@ fun O5CredentialImportScreen(
                     viewModel.importFailed(message)
                     showSignIn = false
                 },
-
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .weight(1f),
+                webPage = webPage
             )
         }
         return
