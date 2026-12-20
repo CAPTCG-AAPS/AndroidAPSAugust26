@@ -20,6 +20,8 @@ import app.aaps.pump.omnipod.common.bledriver.comm.pair.O5RegistrationData
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
+import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.MessageIOException
+import app.aaps.pump.omnipod.common.bledriver.pod.command.DeactivateCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.GetStatusCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBeepsCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBolusCommand
@@ -52,6 +54,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argThat
@@ -276,6 +280,44 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         verify(bleManager).sendCommand(any(), any())
         verify(bleManager).removeBond()
         verify(podStateManager).reset()
+    }
+
+    @Test
+    fun `an alarm reply confirming deactivation completes faulted pod deactivation`() {
+        var podStatus = PodStatus.ALARM
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.podStatus).thenAnswer { podStatus }
+        whenever(bleManager.sendCommand(argThat<Command> { this is DeactivateCommand }, eq(DefaultStatusResponse::class)))
+            .thenReturn(Observable.defer<PodEvent> {
+                // The BLE manager applies the alarm reply before surfacing the read error.
+                podStatus = PodStatus.DEACTIVATED
+                Observable.error(MessageIOException("Pod replied with alarm status"))
+            })
+
+        val result = plugin.executeCustomCommand(CommandDeactivatePod())
+
+        assertThat(result.success).isTrue()
+        assertThat(result.enacted).isTrue()
+        verify(bleManager).removeBond()
+        verify(podStateManager).reset()
+        verify(notificationManager).dismiss(NotificationId.OMNIPOD_POD_FAULT)
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PodStatus::class, names = ["ALARM", "DEACTIVATED"])
+    fun `a lost deactivation reply leaves the pod registered`(cachedStatus: PodStatus) {
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.podStatus).thenReturn(cachedStatus)
+        whenever(bleManager.sendCommand(argThat<Command> { this is DeactivateCommand }, eq(DefaultStatusResponse::class)))
+            .thenReturn(Observable.error(MessageIOException("Lost deactivation reply")))
+
+        val result = plugin.executeCustomCommand(CommandDeactivatePod())
+
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isFalse()
+        verify(bleManager, never()).removeBond()
+        verify(podStateManager, never()).reset()
+        verify(notificationManager, never()).dismiss(NotificationId.OMNIPOD_POD_FAULT)
     }
 
     @Test

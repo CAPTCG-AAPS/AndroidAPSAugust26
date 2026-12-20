@@ -40,6 +40,7 @@ import app.aaps.core.ui.compose.ComposeScreenContent
 import app.aaps.core.ui.compose.icons.IcPluginOmnipod
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
+import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.MessageIOException
 import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
 import app.aaps.pump.omnipod.common.bledriver.pod.command.DeactivateCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.base.Command
@@ -61,6 +62,7 @@ import app.aaps.pump.omnipod.common.bledriver.pod.definition.BeepRepetitionType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.BeepType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.O5_FIXED_NONCE
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodConstants
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ProgramReminder
 import app.aaps.pump.omnipod.common.bledriver.pod.response.AlarmStatusResponse
 import app.aaps.pump.omnipod.common.bledriver.pod.response.DefaultStatusResponse
@@ -1485,11 +1487,23 @@ class O5PumpPlugin @Inject constructor(
                 .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
                 .setNonce(FIXED_NONCE)
                 .build()
-            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+            val statusBeforeCommand = podStateManager.podStatus
+            try {
+                sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+            } catch (e: Exception) {
+                // blockingAwait wraps checked read errors in a RuntimeException.
+                if (e !is MessageIOException && e.cause !is MessageIOException) throw e
+                // The BLE manager records an alarm reply before reporting the read error.
+                // Only a new transition to DEACTIVATED confirms this command.
+                if (statusBeforeCommand == PodStatus.DEACTIVATED || podStateManager.podStatus != PodStatus.DEACTIVATED) throw e
+                aapsLogger.info(LTag.PUMP, "O5 alarm reply confirmed pod deactivation")
+            }
             bleManager.removeBond()
             podStateManager.reset()
             notificationManager.dismiss(NotificationId.OMNIPOD_POD_FAULT)
             pumpEnactResultProvider().success(true).enacted(true)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             aapsLogger.error(LTag.PUMP, "Error deactivating O5 pod", e)
             pumpEnactResultProvider().success(false).enacted(false)
