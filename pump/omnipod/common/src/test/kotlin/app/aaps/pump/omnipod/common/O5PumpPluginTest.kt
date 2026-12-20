@@ -65,6 +65,7 @@ import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.atLeast
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
@@ -267,23 +268,62 @@ class O5PumpPluginTest : TestBaseWithProfile() {
     }
 
     @Test
-    fun `executeCustomCommand deactivates the pod for CommandDeactivatePod`() {
-        whenever(podStateManager.podId).thenReturn(12345L)
-        whenever(bleManager.sendCommand(any(), any())).thenReturn(Observable.empty())
+    fun `confirmed deactivation removes the bond before clearing the pod and its display`() {
+        seedPodDisplay()
+        whenever(bleManager.sendCommand(argThat<Command> { this is DeactivateCommand }, eq(DefaultStatusResponse::class)))
+            .thenAnswer { Observable.just<PodEvent>(PodEvent.ResponseReceived(it.getArgument<Command>(0), mock<DefaultStatusResponse>())) }
 
         val result = plugin.executeCustomCommand(CommandDeactivatePod())
 
-        assertThat(result!!.success).isTrue()
+        assertThat(result.success).isTrue()
         assertThat(result.enacted).isTrue()
-        verify(bleManager).sendCommand(any(), any())
-        verify(bleManager).removeBond()
-        verify(podStateManager).reset()
+        assertPodRemoved()
+    }
+
+    @Test
+    fun `discard removes the bond before clearing the pod and its display`() {
+        seedPodDisplay()
+
+        plugin.discardPod()
+
+        verify(bleManager, never()).sendCommand(argThat<Command> { this is DeactivateCommand }, any())
+        assertPodRemoved()
+    }
+
+    private fun seedPodDisplay() {
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.reservoirPulsesRemaining).thenReturn(400)
+        whenever(podStateManager.lastStatusResponseReceived).thenReturn(12_345L)
+        whenever(podStateManager.lastUserBolusStartTime).thenReturn(10_000L)
+        whenever(podStateManager.lastUserBolusRequestedUnits).thenReturn(1.0)
+        whenever(bleManager.sendCommand(argThat<Command> { this is ProgramBeepsCommand }, eq(DefaultStatusResponse::class)))
+            .thenAnswer { Observable.just<PodEvent>(PodEvent.ResponseReceived(it.getArgument<Command>(0), mock<DefaultStatusResponse>())) }
+        assertThat(plugin.executeCustomCommand(CommandPlayTestBeep()).success).isTrue()
+        assertOldPodDisplay()
+    }
+
+    private fun assertOldPodDisplay() {
+        assertThat(plugin.reservoirLevel.value.cU).isEqualTo(20.0)
+        assertThat(plugin.lastDataTime.value).isEqualTo(12_345L)
+        assertThat(plugin.lastBolusTime.value).isEqualTo(10_000L)
+        assertThat(plugin.lastBolusAmount.value?.cU).isEqualTo(1.0)
+    }
+
+    private fun assertPodRemoved() {
+        inOrder(bleManager, podStateManager) {
+            verify(bleManager).removeBond()
+            verify(podStateManager).reset()
+        }
+        assertThat(plugin.reservoirLevel.value.cU).isEqualTo(0.0)
+        assertThat(plugin.lastDataTime.value).isEqualTo(0L)
+        assertThat(plugin.lastBolusTime.value).isNull()
+        assertThat(plugin.lastBolusAmount.value).isNull()
     }
 
     @Test
     fun `an alarm reply confirming deactivation completes faulted pod deactivation`() {
         var podStatus = PodStatus.ALARM
-        whenever(podStateManager.podId).thenReturn(12345L)
+        seedPodDisplay()
         whenever(podStateManager.podStatus).thenAnswer { podStatus }
         whenever(bleManager.sendCommand(argThat<Command> { this is DeactivateCommand }, eq(DefaultStatusResponse::class)))
             .thenReturn(Observable.defer<PodEvent> {
@@ -296,15 +336,14 @@ class O5PumpPluginTest : TestBaseWithProfile() {
 
         assertThat(result.success).isTrue()
         assertThat(result.enacted).isTrue()
-        verify(bleManager).removeBond()
-        verify(podStateManager).reset()
+        assertPodRemoved()
         verify(notificationManager).dismiss(NotificationId.OMNIPOD_POD_FAULT)
     }
 
     @ParameterizedTest
     @EnumSource(value = PodStatus::class, names = ["ALARM", "DEACTIVATED"])
     fun `a lost deactivation reply leaves the pod registered`(cachedStatus: PodStatus) {
-        whenever(podStateManager.podId).thenReturn(12345L)
+        seedPodDisplay()
         whenever(podStateManager.podStatus).thenReturn(cachedStatus)
         whenever(bleManager.sendCommand(argThat<Command> { this is DeactivateCommand }, eq(DefaultStatusResponse::class)))
             .thenReturn(Observable.error(MessageIOException("Lost deactivation reply")))
@@ -316,6 +355,7 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         verify(bleManager, never()).removeBond()
         verify(podStateManager, never()).reset()
         verify(notificationManager, never()).dismiss(NotificationId.OMNIPOD_POD_FAULT)
+        assertOldPodDisplay()
     }
 
     @Test

@@ -1493,7 +1493,14 @@ class O5PumpPlugin @Inject constructor(
                 .build()
             val statusBeforeCommand = podStateManager.podStatus
             try {
-                sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+                sendCommand(cmd, DefaultStatusResponse::class)
+                    .filter { event ->
+                        event is PodEvent.ResponseReceived &&
+                            (event.response is DefaultStatusResponse || (event.response as? AlarmStatusResponse)?.podStatus == PodStatus.DEACTIVATED)
+                    }
+                    .switchIfEmpty(Observable.error(MessageIOException("No Omnipod 5 deactivation reply")))
+                    .ignoreElements()
+                    .blockingAwait()
             } catch (e: Exception) {
                 // blockingAwait wraps checked read errors in a RuntimeException.
                 if (e !is MessageIOException && e.cause !is MessageIOException) throw e
@@ -1502,9 +1509,7 @@ class O5PumpPlugin @Inject constructor(
                 if (statusBeforeCommand == PodStatus.DEACTIVATED || podStateManager.podStatus != PodStatus.DEACTIVATED) throw e
                 aapsLogger.info(LTag.PUMP, "O5 alarm reply confirmed pod deactivation")
             }
-            bleManager.removeBond()
-            podStateManager.reset()
-            notificationManager.dismiss(NotificationId.OMNIPOD_POD_FAULT)
+            removePod()
             pumpEnactResultProvider().success(true).enacted(true)
         } catch (e: CancellationException) {
             throw e
@@ -1512,6 +1517,21 @@ class O5PumpPlugin @Inject constructor(
             aapsLogger.error(LTag.PUMP, "Error deactivating O5 pod", e)
             pumpEnactResultProvider().success(false).enacted(false)
         }
+
+    internal fun discardPod() = runBlocking {
+        commandMutex.withLock { removePod() }
+    }
+
+    private fun removePod() {
+        // The Bluetooth address is needed to remove the bond and is cleared by reset().
+        bleManager.removeBond()
+        podStateManager.reset()
+        _reservoirLevel.value = PumpInsulin(0.0)
+        _lastDataTime.value = 0L
+        _lastBolusTime.value = null
+        _lastBolusAmount.value = null
+        notificationManager.dismiss(NotificationId.OMNIPOD_POD_FAULT)
+    }
 
     private fun silenceAlerts(): PumpEnactResult =
         podStateManager.activeAlerts?.let { alerts ->

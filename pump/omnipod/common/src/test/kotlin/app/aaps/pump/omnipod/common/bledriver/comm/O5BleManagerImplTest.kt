@@ -205,7 +205,7 @@ class O5BleManagerImplTest {
 
         manager.removeBond()
 
-        verify(bleDeviceManager, never()).removeBond(org.mockito.kotlin.any())
+        verify(bleDeviceManager, never()).removeBondIfPresent(org.mockito.kotlin.any())
     }
 
     @Test
@@ -215,7 +215,7 @@ class O5BleManagerImplTest {
 
         manager.removeBond()
 
-        verify(bleDeviceManager).removeBond("AA:BB:CC:DD:EE:FF")
+        verify(bleDeviceManager).removeBondIfPresent("AA:BB:CC:DD:EE:FF")
     }
 
     @Test

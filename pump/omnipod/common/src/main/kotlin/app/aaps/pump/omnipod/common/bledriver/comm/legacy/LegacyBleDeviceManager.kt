@@ -2,6 +2,7 @@ package app.aaps.pump.omnipod.common.bledriver.comm.legacy
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -43,9 +44,12 @@ class LegacyBleDeviceManager(
     }
 
     override fun removeBond(podAddress: String) {
+        if (preferences.get(DashBooleanPreferenceKey.UseBonding)) removeBondIfPresent(podAddress)
+    }
+
+    override fun removeBondIfPresent(podAddress: String) {
         try {
-            if (!preferences.get(DashBooleanPreferenceKey.UseBonding) ||
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM ||
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM ||
                 ActivityCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
             ) {
                 return
@@ -56,6 +60,7 @@ class LegacyBleDeviceManager(
                 return
             }
             val device = adapter.getRemoteDevice(podAddress)
+            if (device.bondState == BluetoothDevice.BOND_NONE) return
             val removeBondMethod = device.javaClass.getMethod("removeBond")
             val result = removeBondMethod.invoke(device)
             aapsLogger.debug(LTag.PUMPBTCOMM, "Remove bond resulted $result")

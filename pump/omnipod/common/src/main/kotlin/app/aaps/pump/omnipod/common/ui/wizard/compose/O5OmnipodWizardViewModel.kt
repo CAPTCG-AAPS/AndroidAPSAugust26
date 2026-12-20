@@ -1,5 +1,7 @@
 package app.aaps.pump.omnipod.common.ui.wizard.compose
 
+import app.aaps.pump.omnipod.common.O5PumpPlugin
+
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.viewmodel.CreationExtras
@@ -91,6 +93,7 @@ class O5OmnipodWizardViewModel @AssistedInject constructor(
     private val preferences: Preferences,
     private val rh: ResourceHelper,
     private val commandQueue: CommandQueue,
+    private val pump: O5PumpPlugin,
     private val notificationManager: NotificationManager,
     private val pumpSync: PumpSync,
     insulinManager: InsulinManager,
@@ -390,10 +393,7 @@ class O5OmnipodWizardViewModel @AssistedInject constructor(
 
     // region Pod state queries
 
-    override fun discardPod() {
-        podStateManager.reset()
-        notificationManager.dismiss(NotificationId.OMNIPOD_POD_FAULT)
-    }
+    override fun discardPod() = pump.discardPod()
 
     override fun isPodInAlarm(): Boolean = podStateManager.alarmType != null
 

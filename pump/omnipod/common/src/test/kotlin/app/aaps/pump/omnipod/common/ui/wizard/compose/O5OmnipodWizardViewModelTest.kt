@@ -18,6 +18,7 @@ import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.AapsSchedulers
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.pump.omnipod.common.O5PumpPlugin
 import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlarmType
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 
@@ -61,6 +63,7 @@ internal class O5OmnipodWizardViewModelTest {
     @Mock private lateinit var preferences: Preferences
     @Mock private lateinit var rh: ResourceHelper
     @Mock private lateinit var commandQueue: CommandQueue
+    @Mock private lateinit var pump: O5PumpPlugin
     @Mock private lateinit var notificationManager: NotificationManager
     @Mock private lateinit var pumpSync: PumpSync
     @Mock private lateinit var insulinManager: InsulinManager
@@ -82,13 +85,20 @@ internal class O5OmnipodWizardViewModelTest {
 
     private fun createViewModel(state: O5PodStateManager) =
         O5OmnipodWizardViewModel(
-            bleManager, state, preferences, rh, commandQueue,
+            bleManager, state, preferences, rh, commandQueue, pump,
             notificationManager, pumpSync, insulinManager, persistenceLayer,
             profileFunction, profileRepository, pumpEnactResultProvider, logger, aapsSchedulers, mock()
         )
 
     @AfterEach
     fun tearDown() = Dispatchers.resetMain()
+
+    @Test
+    fun `discard uses the pump removal path`() {
+        sut.discardPod()
+
+        verify(pump).discardPod()
+    }
 
     @Test
     fun defaultState_isIdleAndUninitialized() {

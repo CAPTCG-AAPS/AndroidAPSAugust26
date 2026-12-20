@@ -19,6 +19,9 @@ interface BleDeviceManager {
      */
     fun removeBond(podAddress: String)
 
+    /** Remove a stored bond even if bonding is currently disabled. */
+    fun removeBondIfPresent(podAddress: String) = removeBond(podAddress)
+
     /**
      * Check if Bluetooth adapter is available.
      */

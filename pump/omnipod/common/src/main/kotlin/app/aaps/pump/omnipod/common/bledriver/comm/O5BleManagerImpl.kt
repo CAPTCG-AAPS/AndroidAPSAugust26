@@ -421,6 +421,6 @@ class O5BleManagerImpl @Inject constructor(
             aapsLogger.error(LTag.PUMPBTCOMM, "removeBond (O5): MAC address not found")
             return
         }
-        bleDeviceManager.removeBond(address)
+        bleDeviceManager.removeBondIfPresent(address)
     }
 }
