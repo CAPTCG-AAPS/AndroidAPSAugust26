@@ -6,6 +6,7 @@ import app.aaps.core.data.pump.defs.ManufacturerType
 import app.aaps.core.data.model.BS
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.protection.ProtectionCheck
 import app.aaps.core.interfaces.pump.BlePreCheck
 import app.aaps.core.interfaces.pump.BolusProgressData
@@ -23,6 +24,7 @@ import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.MessageIOException
 import app.aaps.pump.omnipod.common.bledriver.pod.command.DeactivateCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.GetStatusCommand
+import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBasalCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBeepsCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBolusCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramTempBasalCommand
@@ -480,6 +482,16 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         assertThat(plugin.isThisProfileSet(mock())).isTrue()
     }
 
+    @ParameterizedTest
+    @EnumSource(value = ActivationProgress::class, names = ["PHASE_1_COMPLETED", "CANNULA_INSERTED"])
+    fun `a paired pod still activating does not request a profile write`(progress: ActivationProgress) {
+        whenever(podStateManager.ltk).thenReturn(byteArrayOf(1))
+        whenever(podStateManager.activationProgress).thenReturn(progress)
+        whenever(podStateManager.deliverySuspended).thenReturn(true)
+
+        assertThat(plugin.isThisProfileSet(mock())).isTrue()
+    }
+
     private fun createPlugin(state: O5PodStateManager) = O5PumpPlugin(
         aapsLogger, rh, preferences, commandQueue, bleManager, state, pumpSync,
         notificationManager, pumpEnactResultProvider, bolusProgressData, protectionCheck, blePreCheck, config
@@ -500,10 +512,23 @@ class O5PumpPluginTest : TestBaseWithProfile() {
     }
 
     @Test
-    fun `a suspended pod that can resume is still eligible for a profile write`() {
-        val driver = createPlugin(suspendedPodState(PodStatus.RUNNING_ABOVE_MIN_VOLUME))
+    fun `a fully activated suspended pod can still receive a profile write`() = runBlocking<Unit> {
+        val state = suspendedPodState(PodStatus.RUNNING_ABOVE_MIN_VOLUME).apply { podId = 12345L }
+        val driver = createPlugin(state)
+        val profile = mock<PumpProfile>()
+        whenever(profile.getBasalValues()).thenReturn(arrayOf(Profile.ProfileValue(0, 1.0)))
+        whenever(pumpSync.expectedPumpState()).thenReturn(noRunningTempBasal())
+        whenever(bleManager.sendCommand(any(), eq(DefaultStatusResponse::class))).thenAnswer {
+            Observable.just<PodEvent>(PodEvent.ResponseReceived(it.getArgument<Command>(0), mock<DefaultStatusResponse>()))
+        }
 
-        assertThat(driver.isThisProfileSet(mock())).isFalse()
+        assertThat(driver.isThisProfileSet(profile)).isFalse()
+        val result = driver.setNewBasalProfile(profile)
+
+        assertThat(result.success).isTrue()
+        assertThat(result.enacted).isTrue()
+        verify(bleManager).sendCommand(argThat<Command> { this is ProgramBasalCommand }, eq(DefaultStatusResponse::class))
+        assertThat(state.deliverySuspended).isFalse()
     }
 
     private fun suspendedPodState(status: PodStatus) =

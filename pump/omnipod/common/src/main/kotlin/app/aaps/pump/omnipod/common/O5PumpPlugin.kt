@@ -959,7 +959,8 @@ class O5PumpPlugin @Inject constructor(
     }
 
     override fun isThisProfileSet(profile: PumpProfile): Boolean {
-        if (podStateManager.ltk == null) return true
+        // The activation wizard programs basal before it marks activation complete.
+        if (podStateManager.activationProgress != ActivationProgress.COMPLETED || podStateManager.ltk == null) return true
         // A faulted or deactivated pod cannot accept a profile. Avoid keep-alive retries.
         if (podStateManager.isPodKaput) return true
         if (podStateManager.deliverySuspended) return false
