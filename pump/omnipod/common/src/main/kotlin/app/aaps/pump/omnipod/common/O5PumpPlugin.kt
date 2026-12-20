@@ -1039,10 +1039,7 @@ class O5PumpPlugin @Inject constructor(
                     finalizeBolus(pendingDose, deliveredUnits)
                     pumpEnactResultProvider().success(true).enacted(true).bolusDelivered(deliveredUnits)
                 } else {
-                    // The pod never reported how much it gave. Report the requested amount and
-                    // leave the dose pending so a later status read can correct it.
-                    pumpEnactResultProvider().success(true).enacted(true).bolusDelivered(requestedUnits)
-                        .comment(rh.gs(R.string.omnipod_5_error_bolus_delivery_status_uncertain))
+                    uncertainBolusResult()
                 }
             } catch (throwable: Throwable) {
                 if (throwable is CancellationException) throw throwable
@@ -1051,11 +1048,13 @@ class O5PumpPlugin @Inject constructor(
                     podStateManager.pendingDoseCommand = null
                 } else {
                     if (bolusCanceled) stopBolusWithLostReply(pendingDose)
-                    armStatusChecker()
+                    else if (readStatusForRecovery()) reconcilePendingDose()
+                    if (podStateManager.pendingDoseCommand != null) armStatusChecker()
                 }
                 val delivered = podStateManager.lastBolusDeliveredUnits
                     ?.takeIf { podStateManager.lastBolusStartTime == pendingDose.startedAt && podStateManager.pendingDoseCommand == null }
                 if (delivered != null) pumpEnactResultProvider().success(true).enacted(true).bolusDelivered(delivered)
+                else if (podStateManager.pendingDoseCommand?.startedAt == pendingDose.startedAt) uncertainBolusResult()
                 else pumpEnactResultProvider().success(bolusCanceled).enacted(false)
             }
 
@@ -1072,6 +1071,10 @@ class O5PumpPlugin @Inject constructor(
     }
 
     private data class BolusCompletion(val deliveredUnits: Double?)
+
+    private fun uncertainBolusResult(): PumpEnactResult =
+        pumpEnactResultProvider().success(false).enacted(false)
+            .comment(rh.gs(R.string.omnipod_5_error_bolus_delivery_status_uncertain))
 
     private suspend fun stopBolusWithLostReply(pending: O5PodStateManager.PendingDoseCommand) {
         // Read first, because a stop replaces the sequence that identifies the bolus.

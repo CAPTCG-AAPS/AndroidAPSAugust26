@@ -11,6 +11,7 @@ import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.pump.PumpInsulin
+import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.pump.omnipod.common.bledriver.comm.pair.O5RegistrationData
@@ -911,6 +912,69 @@ class O5PumpPluginTest : TestBaseWithProfile() {
     }
 
     @Test
+    fun `a lost bolus reply and unanswered status leave the dose pending and alert`() = runBlocking {
+        checkLostBolusReply(statusAnswers = false)
+    }
+
+    @Test
+    fun `a lost bolus reply is settled by the immediate status read`() = runBlocking {
+        checkLostBolusReply(statusAnswers = true)
+    }
+
+    private suspend fun checkLostBolusReply(statusAnswers: Boolean) {
+        var pending: O5PodStateManager.PendingDoseCommand? = null
+        var completedAt: Long? = null
+        var delivered: Double? = null
+        var statusRead = false
+        whenever(podStateManager.pendingDoseCommand).thenAnswer { pending }
+        doAnswer { pending = it.getArgument(0); Unit }.whenever(podStateManager).pendingDoseCommand = anyOrNull()
+        doAnswer {
+            completedAt = it.getArgument(0)
+            delivered = it.getArgument(2)
+            pending = null
+            Unit
+        }.whenever(podStateManager).completeBolus(any(), any(), any(), anyOrNull())
+        whenever(podStateManager.lastBolusStartTime).thenAnswer { completedAt }
+        whenever(podStateManager.lastBolusDeliveredUnits).thenAnswer { delivered }
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.msgSequenceNumber).thenReturn(4)
+        whenever(podStateManager.sequenceNumberOfLastProgrammingCommand).thenAnswer { if (statusRead && statusAnswers) 4.toShort() else null }
+        whenever(podStateManager.bolusPulsesRemaining).thenAnswer { if (statusRead && statusAnswers) 0.toShort() else null }
+        whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.BASAL_ACTIVE)
+        whenever(podStateManager.reservoirPulsesRemaining).thenReturn(250)
+        whenever(bleManager.connect()).thenReturn(Observable.empty())
+        whenever(rh.gs(R.string.omnipod_5_error_bolus_delivery_status_uncertain)).thenReturn("Delivery uncertain")
+        val status = mock<DefaultStatusResponse>()
+        whenever(bleManager.sendCommand(any(), any())).thenAnswer {
+            when (val command = it.getArgument<Command>(0)) {
+                is ProgramBolusCommand -> Observable.just<PodEvent>(PodEvent.CommandSendNotConfirmed(command))
+                    .concatWith(Observable.error(IllegalStateException("Lost bolus reply")))
+                is GetStatusCommand -> {
+                    statusRead = true
+                    if (statusAnswers) Observable.just<PodEvent>(PodEvent.ResponseReceived(command, status))
+                    else Observable.error<PodEvent>(IllegalStateException("Lost status reply"))
+                }
+                else -> error("Unexpected command")
+            }
+        }
+
+        val result = plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = 3.0; it.bolusType = BS.Type.NORMAL })
+
+        verify(bleManager).sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))
+        assertThat(result.success).isEqualTo(statusAnswers)
+        assertThat(result.enacted).isEqualTo(statusAnswers)
+        if (statusAnswers) {
+            assertThat(result.bolusDelivered).isEqualTo(3.0)
+            assertThat(pending).isNull()
+            verify(notificationManager, never()).post(NotificationId.OMNIPOD_POD_FAULT, "Delivery uncertain", sound = AlarmSound.BOLUS_ERROR)
+        } else {
+            assertThat(result.comment).isEqualTo("Delivery uncertain")
+            assertThat(pending?.bolusRecordExpected).isTrue()
+            verify(notificationManager).post(NotificationId.OMNIPOD_POD_FAULT, "Delivery uncertain", sound = AlarmSound.BOLUS_ERROR)
+        }
+    }
+
+    @Test
     fun `a lost temp basal cancel reply reads fresh status before reporting success`() = runBlocking {
         whenever(podStateManager.podId).thenReturn(12345L)
         whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.TEMP_BASAL_ACTIVE)
@@ -1038,8 +1102,15 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         try {
             plugin.updateMissingCertificateAlert()
             verify(notificationManager).post(
-                alert,
-                TextRef.AndroidRes(R.string.omnipod_5_alert_certificate_missing, listOf("0x001234AB"))
+                eq(alert),
+                eq(TextRef.AndroidRes(R.string.omnipod_5_alert_certificate_missing, listOf("0x001234AB"))),
+                level = eq(alert.defaultLevel),
+                validMinutes = eq(0),
+                date = any(),
+                validTo = eq(0L),
+                sound = anyOrNull(),
+                actions = any(),
+                validityCheck = anyOrNull()
             )
 
             O5RegistrationData.install(credential)
