@@ -1805,6 +1805,8 @@ class O5PumpPlugin @Inject constructor(
             }
             pumpEnactResultProvider().success(false).enacted(false)
         } finally {
+            // A Stop requested during this correction must not carry over to the next bolus.
+            bolusCanceled = false
             bolusDeliveryInProgress = false
             podStateManager.basalCorrectionInProgress = false
         }

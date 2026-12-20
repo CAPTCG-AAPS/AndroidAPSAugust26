@@ -1,5 +1,7 @@
 package app.aaps.pump.omnipod.common
 
+import app.aaps.core.interfaces.configuration.ExternalOptions
+
 import app.aaps.core.data.pump.defs.ManufacturerType
 import app.aaps.core.data.model.BS
 import app.aaps.core.data.pump.defs.PumpType
@@ -912,6 +914,57 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         ).inOrder()
         verify(podStateManager).completeBolus(any(), eq(3.0), eq(1.0), eq(20.toShort()))
         assertThat(pending).isNull()
+    }
+
+    @Test
+    fun `a stop during a basal correction does not cancel the next bolus`() = runBlocking<Unit> {
+        var pending: O5PodStateManager.PendingDoseCommand? = null
+        var remainingPulses: Short = 0
+        val sent = mutableListOf<Command>()
+        whenever(config.isEnabled(ExternalOptions.ENABLE_OMNIPOD_DRIFT_COMPENSATION)).thenReturn(true)
+        whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.COMPLETED)
+        whenever(podStateManager.basalExpected).thenReturn(0.05)
+        whenever(podStateManager.activeTempBasalRate).thenReturn(null)
+        whenever(podStateManager.lastBasalCorrectionTime).thenReturn(null)
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.reservoirPulsesRemaining).thenReturn(250)
+        whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.BASAL_ACTIVE)
+        whenever(podStateManager.bolusPulsesRemaining).thenAnswer { remainingPulses }
+        whenever(podStateManager.pendingDoseCommand).thenAnswer { pending }
+        doAnswer { pending = it.getArgument(0); Unit }.whenever(podStateManager).pendingDoseCommand = anyOrNull()
+        doAnswer { pending = null; Unit }.whenever(podStateManager).completeBolus(any(), any(), any(), anyOrNull())
+        whenever(bleManager.connect()).thenReturn(Observable.empty())
+        val status = mock<DefaultStatusResponse>()
+        whenever(bleManager.sendCommand(any(), any())).thenAnswer {
+            val command = it.getArgument<Command>(0)
+            Observable.defer {
+                sent += command
+                when (command) {
+                    is ProgramBolusCommand -> {
+                        remainingPulses = 1
+                        if (requireNotNull(pending).isBasalCorrection) plugin.stopBolusDelivering()
+                    }
+                    is GetStatusCommand -> remainingPulses = 0
+                    is StopDeliveryCommand -> Unit
+                    else -> error("Unexpected command: $command")
+                }
+                Observable.just<PodEvent>(PodEvent.CommandSent(command), PodEvent.ResponseReceived(command, status))
+            }
+        }
+
+        val correction = plugin.executeCustomCommand(CommandDeliverBasalCorrection())
+        assertThat(correction.success).isTrue()
+        assertThat(correction.bolusDelivered).isEqualTo(0.0)
+        assertThat(pending).isNull()
+        assertThat(sent.count { it is StopDeliveryCommand }).isEqualTo(1)
+
+        val bolus = plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = 0.05; it.bolusType = BS.Type.NORMAL })
+
+        assertThat(bolus.success).isTrue()
+        assertThat(bolus.bolusDelivered).isEqualTo(0.05)
+        assertThat(sent.map { it.javaClass }).containsExactly(
+            ProgramBolusCommand::class.java, StopDeliveryCommand::class.java, ProgramBolusCommand::class.java, GetStatusCommand::class.java
+        ).inOrder()
     }
 
     @Test
