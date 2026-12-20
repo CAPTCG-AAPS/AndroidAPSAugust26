@@ -455,12 +455,13 @@ class OmnipodDashPumpPlugin(
                 podStateManager.createActiveCommand(historyId, basalProgram = basalProgram)
             },
             command = omnipodManager.setBasalProgram(basalProgram, hasBasalBeepEnabled()).ignoreElements(),
-            post = failWhenUnconfirmed(deliverySuspended),
+            // Read the suspension result after the pre-command step has run.
+            post = Completable.defer { failWhenUnconfirmed(deliverySuspended) },
             // mark as failed even if it worked OK and try again vs. mark ok and deny later
         ).toPumpEnactResultImpl()
     }
 
-    private fun failWhenUnconfirmed(deliverySuspended: Boolean): Completable = Completable.defer {
+    private fun failWhenUnconfirmed(deliverySuspended: Boolean): Completable =
         if (podStateManager.activeCommand != null) {
             // FAILED_UPDATE_PROFILE is posted centrally (onProfileChanged) from success=false; carry the specific
             // reason in the exception so result.comment surfaces it there.
@@ -474,7 +475,6 @@ class OmnipodDashPumpPlugin(
             // PROFILE_SET_OK posted centrally (onProfileChanged) on success && enacted.
             Completable.complete()
         }
-    }
 
     private fun suspendDeliveryIfActive(): Completable = Completable.defer {
         if (podStateManager.deliveryStatus == DeliveryStatus.SUSPENDED)

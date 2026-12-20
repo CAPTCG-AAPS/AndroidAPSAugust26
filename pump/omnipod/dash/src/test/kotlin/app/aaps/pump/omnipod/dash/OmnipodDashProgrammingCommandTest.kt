@@ -34,12 +34,7 @@ import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
-/**
- * A Stop that comes while the pod gives a basal correction (from the watch, another phone or the overview) is for the
- * correction. It must not stop the next bolus. Before the fix, the next bolus was not sent and was reported as a
- * success.
- */
-class OmnipodDashBasalCorrectionStopTest : TestBaseWithProfile() {
+class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
 
     private val state = mock<OmnipodDashPodStateManager>()
     private val manager = mock<OmnipodDashManager>()
@@ -48,6 +43,7 @@ class OmnipodDashBasalCorrectionStopTest : TestBaseWithProfile() {
     private val sync = mock<PumpSync>()
     private lateinit var plugin: OmnipodDashPumpPlugin
     private var active: OmnipodDashPodStateManager.ActiveCommand? = null
+    private var podAnswers = true
     private val records = mutableMapOf<Long, HistoryRecord>()
     private var nextNumber: Short = 0
 
@@ -93,7 +89,7 @@ class OmnipodDashBasalCorrectionStopTest : TestBaseWithProfile() {
         }
         whenever(state.updateActiveCommand()).thenReturn(Maybe.defer {
             val command = active
-            if (command == null) Maybe.empty() else {
+            if (command == null || !podAnswers) Maybe.empty() else {
                 active = null
                 Maybe.just(CommandConfirmed(command, true))
             }
@@ -111,6 +107,42 @@ class OmnipodDashBasalCorrectionStopTest : TestBaseWithProfile() {
                 }
             }
         whenever(history.getById(any())).thenAnswer { records.getValue(it.getArgument(0)) }
+    }
+
+    @Test
+    fun `an unconfirmed basal profile after a confirmed stop reports that the profile failed`() = runBlocking<Unit> {
+        whenever(rh.gs(R.string.failed_to_set_the_new_basal_profile)).thenReturn("Profile failed")
+        whenever(rh.gs(R.string.setting_basal_profile_might_have_failed)).thenReturn("Profile might have failed")
+        whenever(manager.suspendDelivery(any())).thenReturn(podAnswer())
+        whenever(manager.setBasalProgram(any(), any())).thenReturn(podAnswer().doOnSubscribe { podAnswers = false })
+        val profile = mock<PumpProfile>()
+        whenever(profile.getBasalValues()).thenReturn(arrayOf(Profile.ProfileValue(0, 1.0)))
+
+        val result = plugin.setNewBasalProfile(profile)
+
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isFalse()
+        assertThat(result.comment).isEqualTo("Profile failed")
+        assertThat(records.values.map { it.commandType })
+            .containsExactly(OmnipodCommandType.SUSPEND_DELIVERY, OmnipodCommandType.SET_BASAL_PROFILE).inOrder()
+    }
+
+    @Test
+    fun `an unconfirmed suspension prevents sending a new basal profile`() = runBlocking<Unit> {
+        var profileCommandSent = false
+        whenever(rh.gs(R.string.suspend_delivery_is_unconfirmed)).thenReturn("Suspension is unconfirmed")
+        whenever(manager.suspendDelivery(any())).thenReturn(podAnswer().doOnSubscribe { podAnswers = false })
+        whenever(manager.setBasalProgram(any(), any())).thenReturn(podAnswer().doOnSubscribe { profileCommandSent = true })
+        val profile = mock<PumpProfile>()
+        whenever(profile.getBasalValues()).thenReturn(arrayOf(Profile.ProfileValue(0, 1.0)))
+
+        val result = plugin.setNewBasalProfile(profile)
+
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isFalse()
+        assertThat(result.comment).isEqualTo("Unconfirmed")
+        assertThat(records.values.map { it.commandType }).containsExactly(OmnipodCommandType.SUSPEND_DELIVERY)
+        assertThat(profileCommandSent).isFalse()
     }
 
     @Test
