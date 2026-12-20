@@ -21,6 +21,7 @@ import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
 import app.aaps.pump.omnipod.common.bledriver.pod.command.GetStatusCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBeepsCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBolusCommand
+import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramTempBasalCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.StopDeliveryCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.response.DefaultStatusResponse
 import app.aaps.pump.omnipod.common.bledriver.pod.command.base.Command
@@ -1056,6 +1057,30 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         runBlocking { plugin.setTempBasalAbsolute(1.0, 30, false, PumpSync.TemporaryBasalType.NORMAL) }
 
         verify(bleManager, atLeast(1)).connect()
+    }
+
+    @Test
+    fun `a temp basal reply refreshes the reservoir and last connection without a status read`() = runBlocking<Unit> {
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.BASAL_ACTIVE)
+        val reply = mock<DefaultStatusResponse>()
+        whenever(bleManager.sendCommand(any(), eq(DefaultStatusResponse::class))).thenAnswer {
+            val command = it.getArgument<Command>(0)
+            check(command is ProgramTempBasalCommand)
+            Observable.defer {
+                whenever(podStateManager.reservoirPulsesRemaining).thenReturn(800)
+                whenever(podStateManager.lastStatusResponseReceived).thenReturn(12_345L)
+                Observable.just<PodEvent>(PodEvent.ResponseReceived(command, reply))
+            }
+        }
+        assertThat(plugin.lastDataTime.value).isEqualTo(0L)
+
+        val result = plugin.setTempBasalAbsolute(0.5, 30, false, PumpSync.TemporaryBasalType.NORMAL)
+
+        assertThat(result.success).isTrue()
+        assertThat(plugin.reservoirLevel.value.cU).isEqualTo(40.0)
+        assertThat(plugin.lastDataTime.value).isEqualTo(12_345L)
+        verify(bleManager, times(1)).sendCommand(any(), any())
     }
 
     @Test

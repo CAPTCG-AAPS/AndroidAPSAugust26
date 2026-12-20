@@ -42,6 +42,8 @@ import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
 import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
 import app.aaps.pump.omnipod.common.bledriver.pod.command.DeactivateCommand
+import app.aaps.pump.omnipod.common.bledriver.pod.command.base.Command
+import app.aaps.pump.omnipod.common.bledriver.pod.response.Response
 import app.aaps.pump.omnipod.common.bledriver.pod.command.GetStatusCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramAlertsCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBasalCommand
@@ -119,6 +121,7 @@ import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import kotlin.math.ceil
+import kotlin.reflect.KClass
 
 /**
  * `Pump`-interface implementation for Omnipod 5 - the missing piece [O5Module]'s doc
@@ -576,7 +579,7 @@ class O5PumpPlugin @Inject constructor(
             .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
             .setStatusResponseType(ResponseType.StatusResponseType.ALARM_STATUS)
             .build()
-        bleManager.sendCommand(cmd, AlarmStatusResponse::class).ignoreElements()
+        sendCommand(cmd, AlarmStatusResponse::class).ignoreElements()
     }
 
     /**
@@ -599,7 +602,7 @@ class O5PumpPlugin @Inject constructor(
             .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
             .setStatusResponseType(ResponseType.StatusResponseType.DEFAULT_STATUS_RESPONSE)
             .build()
-        val events = bleManager.sendCommand(cmd, DefaultStatusResponse::class)
+        val events = sendCommand(cmd, DefaultStatusResponse::class)
         if (requireResponse) {
             requireDefaultStatus(events)
         } else {
@@ -631,7 +634,7 @@ class O5PumpPlugin @Inject constructor(
             .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
             .setStatusResponseType(ResponseType.StatusResponseType.STATUS_RESPONSE_PAGE_5)
             .build()
-        return bleManager.sendCommand(cmd, PodInfoActivationTimeResponse::class).ignoreElements()
+        return sendCommand(cmd, PodInfoActivationTimeResponse::class).ignoreElements()
     }
 
     private fun fetchTriggeredAlertsIfNeeded(): Completable {
@@ -641,7 +644,7 @@ class O5PumpPlugin @Inject constructor(
             .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
             .setStatusResponseType(ResponseType.StatusResponseType.STATUS_RESPONSE_PAGE_1)
             .build()
-        return bleManager.sendCommand(cmd, PodInfoTriggeredAlertsResponse::class).ignoreElements()
+        return sendCommand(cmd, PodInfoTriggeredAlertsResponse::class).ignoreElements()
     }
 
     /**
@@ -860,7 +863,7 @@ class O5PumpPlugin @Inject constructor(
                     .setNonce(FIXED_NONCE)
                     .setBeepType(if (basalBeeps) BeepType.LONG_SINGLE_BEEP else BeepType.SILENT)
                     .build()
-                bleManager.sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+                sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
                 podStateManager.deliverySuspended = true
                 // This suspend arms the pod's SUSPEND_ENDED alert (see SuspendDeliveryCommand),
                 // so record it - disableSuspendAlerts() below relies on this to silence it again,
@@ -883,7 +886,7 @@ class O5PumpPlugin @Inject constructor(
                 .setProgramReminder(ProgramReminder(atStart = basalBeeps, atEnd = false, atInterval = 0))
                 .setCurrentTime(Date())
                 .build()
-            bleManager.sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
             podStateManager.basalProgram = basalProgram
             // The pod runs this program against the clock it was just given, so remember which
             // time zone that was - see O5PodStateManager.sameTimeZone.
@@ -935,8 +938,13 @@ class O5PumpPlugin @Inject constructor(
     // Omnipod 5 doesn't report its battery level (same finding as Dash)
     override val batteryLevel: StateFlow<Int?> = MutableStateFlow(null)
 
+    private fun sendCommand(command: Command, responseType: KClass<out Response>): Observable<PodEvent> =
+        bleManager.sendCommand(command, responseType).doOnNext { event ->
+            // The BLE manager has already applied the status carried by the reply.
+            if (event is PodEvent.ResponseReceived) syncPumpFlows()
+        }
+
     private fun syncPumpFlows() {
-        _lastDataTime.value = podStateManager.lastStatusResponseReceived ?: 0L
         // lastUserBolus*, not lastBolus*: these two flows feed the Nightscout device status
         // ("LastBolus"/"LastBolusAmount"), and a drift correction is not a bolus the user gave.
         _lastBolusTime.value = podStateManager.lastUserBolusStartTime
@@ -945,6 +953,7 @@ class O5PumpPlugin @Inject constructor(
             podStateManager.reservoirPulsesRemaining?.let { it * PodConstants.POD_PULSE_BOLUS_UNITS }
                 ?: RESERVOIR_OVER_50_UNITS_DEFAULT
         )
+        _lastDataTime.value = podStateManager.lastStatusResponseReceived ?: 0L
     }
 
     // -- bolus ----------------------------------------------------------------------------
@@ -1012,7 +1021,7 @@ class O5PumpPlugin @Inject constructor(
             // not, clearing the marker avoids reporting a dose that was never sent.
             var commandMayHaveBeenSent = false
             val ret = try {
-                bleManager.sendCommand(cmd, DefaultStatusResponse::class)
+                sendCommand(cmd, DefaultStatusResponse::class)
                     .filter { it.isCommandSent() }
                     .doOnNext {
                         commandMayHaveBeenSent = true
@@ -1222,7 +1231,7 @@ class O5PumpPlugin @Inject constructor(
         podStateManager.pendingDoseCommand?.takeIf { it.type == O5PodStateManager.PendingDoseType.BOLUS }?.let { pending ->
             podStateManager.pendingDoseCommand = pending.copy(bolusStopSequences = pending.bolusStopSequences.orEmpty() + sequence)
         }
-        val events = bleManager.sendCommand(cmd, DefaultStatusResponse::class)
+        val events = sendCommand(cmd, DefaultStatusResponse::class)
         if (requireResponse) requireDefaultStatus(events) else events.ignoreElements()
     })
 
@@ -1274,7 +1283,7 @@ class O5PumpPlugin @Inject constructor(
                 .setRateInUnitsPerHour(absoluteRate)
                 .setDurationInMinutes(durationInMinutes.toShort())
                 .build()
-            bleManager.sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
 
             pumpSync.syncTemporaryBasalWithPumpId(
                 timestamp = startedAt,
@@ -1342,7 +1351,7 @@ class O5PumpPlugin @Inject constructor(
             .setBeepType(tbrBeep)
             .build()
         try {
-            bleManager.sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1419,7 +1428,7 @@ class O5PumpPlugin @Inject constructor(
                 .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
                 .setNonce(FIXED_NONCE)
                 .build()
-            bleManager.sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
             bleManager.removeBond()
             podStateManager.reset()
             notificationManager.dismiss(NotificationId.OMNIPOD_POD_FAULT)
@@ -1438,7 +1447,7 @@ class O5PumpPlugin @Inject constructor(
                     .setNonce(FIXED_NONCE)
                     .setAlertTypes(alerts)
                     .build()
-                bleManager.sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+                sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
                 pumpEnactResultProvider().success(true).enacted(true)
             } catch (e: Exception) {
                 aapsLogger.error(LTag.PUMP, "Error silencing O5 alerts", e)
@@ -1453,7 +1462,7 @@ class O5PumpPlugin @Inject constructor(
                 .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
                 .setNonce(FIXED_NONCE)
                 .build()
-            bleManager.sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
             podStateManager.deliverySuspended = true
             // Suspending delivery arms the pod's own SUSPEND_ENDED alert (fires once delivery
             // resumes) - track that so disableSuspendAlerts() knows there's something to silence.
@@ -1481,7 +1490,7 @@ class O5PumpPlugin @Inject constructor(
                 .setTempBasalReminder(silentReminder)
                 .setBolusReminder(silentReminder)
                 .build()
-            bleManager.sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
             pumpEnactResultProvider().success(true).enacted(true)
         } catch (e: Exception) {
             aapsLogger.error(LTag.PUMP, "Error playing O5 test beep", e)
@@ -1547,7 +1556,7 @@ class O5PumpPlugin @Inject constructor(
                 .setNonce(FIXED_NONCE)
                 .setAlertConfigurations(alerts)
                 .build()
-            bleManager.sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
             podStateManager.syncedAlertSettings = current
             pumpEnactResultProvider().success(true).enacted(true)
         } catch (e: Exception) {
@@ -1579,7 +1588,7 @@ class O5PumpPlugin @Inject constructor(
                     )
                 )
                 .build()
-            bleManager.sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
             podStateManager.suspendAlertsEnabled = false
             pumpEnactResultProvider().success(true).enacted(true)
         } catch (e: Exception) {
@@ -1691,7 +1700,7 @@ class O5PumpPlugin @Inject constructor(
                 .setProgramReminder(ProgramReminder(atStart = false, atEnd = false, atInterval = 0))
                 .setO5BolusInfo(mealUnits = 0.0, correctionUnits = requestedInsulinAmount)
                 .build()
-            bleManager.sendCommand(cmd, DefaultStatusResponse::class)
+            sendCommand(cmd, DefaultStatusResponse::class)
                 .filter { it.isCommandSent() }
                 .doOnNext {
                     commandMayHaveBeenSent = true

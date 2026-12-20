@@ -34,6 +34,7 @@ import app.aaps.core.ui.compose.pump.PumpCommunicationStatus
 import app.aaps.core.ui.compose.pump.PumpInfoRow
 import app.aaps.core.ui.compose.pump.PumpOverviewUiState
 import app.aaps.core.ui.compose.pump.tickerFlow
+import app.aaps.pump.omnipod.common.O5PumpPlugin
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlertType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodConstants
@@ -86,7 +87,8 @@ class O5OverviewViewModel(
     private val rxBus: RxBus,
     private val dateUtil: DateUtil,
     private val config: Config,
-    private val ch: ConcentrationHelper
+    private val ch: ConcentrationHelper,
+    pump: O5PumpPlugin
 ) : ViewModel() {
 
     companion object {
@@ -105,8 +107,10 @@ class O5OverviewViewModel(
 
     val uiState: StateFlow<PumpOverviewUiState> = combine(
         communicationStatus.refreshTrigger,
-        tickerFlow(15_000L)
-    ) { _, _ -> buildUiState() }.stateIn(
+        tickerFlow(15_000L),
+        pump.lastDataTime,
+        pump.reservoirLevel
+    ) { _, _, _, _ -> buildUiState() }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = buildUiState()
