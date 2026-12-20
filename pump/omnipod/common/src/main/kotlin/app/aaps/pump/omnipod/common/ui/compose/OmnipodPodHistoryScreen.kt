@@ -111,7 +111,7 @@ private fun OmnipodPodHistoryContent(
     pumpType: PumpType,
     modifier: Modifier = Modifier
 ) {
-    val groups = remember { PumpHistoryEntryGroup.getTranslatedList(rh) }
+    val groups = remember { omnipodHistoryGroups() }
     var selectedGroup by remember { mutableStateOf(PumpHistoryEntryGroup.All) }
 
     val filteredRecords by remember(records, selectedGroup) {
@@ -139,7 +139,7 @@ private fun OmnipodPodHistoryContent(
                 FilterChip(
                     selected = selectedGroup == group,
                     onClick = { selectedGroup = group },
-                    label = { Text(group.translated ?: "") }
+                    label = { Text(rh.gs(group.resourceId)) }
                 )
             }
         }
@@ -303,6 +303,11 @@ private fun translatedFailure(record: HistoryRecord): Int = when {
     record.initialResult == InitialResult.SENT && record.resolvedResult == ResolvedResult.FAILURE -> R.string.omnipod_common_command_not_received_by_the_pod
     else                                                                                          -> R.string.omnipod_common_unknown
 }
+
+internal fun omnipodHistoryGroups(): List<PumpHistoryEntryGroup> =
+    (listOf(PumpHistoryEntryGroup.All) + OmnipodCommandType.entries.map(::groupForCommandType))
+        .distinct()
+        .sortedBy { it.ordinal }
 
 private fun groupForCommandType(type: OmnipodCommandType): PumpHistoryEntryGroup = when (type) {
     OmnipodCommandType.INITIALIZE_POD,
