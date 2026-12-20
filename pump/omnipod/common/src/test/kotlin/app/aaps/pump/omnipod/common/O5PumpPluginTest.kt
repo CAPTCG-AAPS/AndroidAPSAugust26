@@ -35,6 +35,7 @@ import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlarmType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlertType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.DeliveryStatus
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
+import app.aaps.pump.omnipod.common.bledriver.pod.state.InMemoryO5PodStateManager
 import app.aaps.pump.omnipod.common.bledriver.pod.state.O5PodStateManager
 import app.aaps.pump.omnipod.common.keys.OmnipodBooleanPreferenceKey
 import app.aaps.pump.omnipod.common.queue.command.CommandDeactivatePod
@@ -96,10 +97,7 @@ class O5PumpPluginTest : TestBaseWithProfile() {
     fun setup() {
         // No programming sequence is known until a test supplies one from the pod.
         whenever(podStateManager.sequenceNumberOfLastProgrammingCommand).thenReturn(null)
-        plugin = O5PumpPlugin(
-            aapsLogger, rh, preferences, commandQueue, bleManager, podStateManager, pumpSync,
-            notificationManager, pumpEnactResultProvider, bolusProgressData, protectionCheck, blePreCheck, config
-        )
+        plugin = createPlugin(podStateManager)
         // TestBaseWithProfile's rh mock only stubs a handful of generic strings (ok/error/
         // mgdl/mmol) - these are the ones O5PumpPlugin itself uses for PumpEnactResult
         // comments/warnings, needed so String.format(rh.gs(id), ...) doesn't NPE on a null
@@ -442,13 +440,42 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         assertThat(plugin.isThisProfileSet(mock())).isTrue()
     }
 
-    @Test
-    fun `isThisProfileSet is false while delivery is suspended - a set is genuinely needed`() {
-        whenever(podStateManager.ltk).thenReturn(byteArrayOf(1))
-        whenever(podStateManager.deliverySuspended).thenReturn(true)
+    private fun createPlugin(state: O5PodStateManager) = O5PumpPlugin(
+        aapsLogger, rh, preferences, commandQueue, bleManager, state, pumpSync,
+        notificationManager, pumpEnactResultProvider, bolusProgressData, protectionCheck, blePreCheck, config
+    )
 
-        assertThat(plugin.isThisProfileSet(mock())).isFalse()
+    @ParameterizedTest
+    @EnumSource(value = PodStatus::class, names = ["ALARM", "DEACTIVATED"])
+    fun `profile writes are skipped when the pod can no longer deliver`(status: PodStatus) = runBlocking<Unit> {
+        val driver = createPlugin(suspendedPodState(status))
+        val profile = mock<PumpProfile>()
+
+        assertThat(driver.isThisProfileSet(profile)).isTrue()
+        val queuedWrite = driver.setNewBasalProfile(profile)
+
+        assertThat(queuedWrite.success).isFalse()
+        assertThat(queuedWrite.enacted).isFalse()
+        verify(bleManager, never()).sendCommand(any(), any())
     }
+
+    @Test
+    fun `a suspended pod that can resume is still eligible for a profile write`() {
+        val driver = createPlugin(suspendedPodState(PodStatus.RUNNING_ABOVE_MIN_VOLUME))
+
+        assertThat(driver.isThisProfileSet(mock())).isFalse()
+    }
+
+    private fun suspendedPodState(status: PodStatus) =
+        InMemoryO5PodStateManager().apply {
+            ltk = byteArrayOf(1)
+            activationProgress = ActivationProgress.COMPLETED
+            val reply = mock<DefaultStatusResponse>()
+            whenever(reply.podStatus).thenReturn(status)
+            whenever(reply.deliveryStatus).thenReturn(DeliveryStatus.SUSPENDED)
+            updateFromDefaultStatusResponse(reply)
+            deliverySuspended = true
+        }
 
     // -- alert config sync / suspend-alert silencing / basal-drift correction --------------
     // (the 3 previously-dead command classes wired this session)

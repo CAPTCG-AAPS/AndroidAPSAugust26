@@ -884,6 +884,8 @@ class O5PumpPlugin @Inject constructor(
     }
 
     private suspend fun programBasalProfile(profile: PumpProfile): PumpEnactResult {
+        // A queued request can outlive the pod status that made it eligible.
+        if (podStateManager.isPodKaput) return pumpEnactResultProvider().success(false).enacted(false)
         if (podStateManager.activationProgress != ActivationProgress.COMPLETED) {
             // No pod to write to yet, so this is deferred rather than a real write. Report
             // enacted=false: enacted=true would tell AAPS the pod is running this profile when
@@ -958,6 +960,8 @@ class O5PumpPlugin @Inject constructor(
 
     override fun isThisProfileSet(profile: PumpProfile): Boolean {
         if (podStateManager.ltk == null) return true
+        // A faulted or deactivated pod cannot accept a profile. Avoid keep-alive retries.
+        if (podStateManager.isPodKaput) return true
         if (podStateManager.deliverySuspended) return false
         return mapProfileToBasalProgram(profile, PumpType.OMNIPOD_5) == podStateManager.basalProgram
     }
