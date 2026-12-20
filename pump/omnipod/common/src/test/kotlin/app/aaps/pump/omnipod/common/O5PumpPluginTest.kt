@@ -1295,10 +1295,81 @@ class O5PumpPluginTest : TestBaseWithProfile() {
             isAbsolute = true,
             type = type,
             id = 1L,
-            pumpId = 1L
+            pumpId = 1L,
+            pumpType = PumpType.OMNIPOD_5,
+            pumpSerial = "12345"
         ),
         extendedBolus = null, bolus = null, profile = null, serialNumber = ""
     )
+
+    private fun stubStatusPoll(status: DeliveryStatus, reply: Boolean = true) {
+        whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.COMPLETED)
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.ltk).thenReturn(byteArrayOf(1))
+        whenever(podStateManager.deliveryStatus).thenReturn(status)
+        whenever(bleManager.connect()).thenReturn(Observable.empty())
+        val response = mock<DefaultStatusResponse>()
+        whenever(bleManager.sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))).thenAnswer {
+            if (reply) Observable.just<PodEvent>(PodEvent.ResponseReceived(it.getArgument<Command>(0), response))
+            else Observable.empty<PodEvent>()
+        }
+    }
+
+    @Test
+    fun `a confirmed basal status ends a stale temporary basal`() = runBlocking<Unit> {
+        stubStatusPoll(DeliveryStatus.BASAL_ACTIVE)
+        whenever(pumpSync.expectedPumpState()).thenReturn(zeroTempBasalAlreadyRunning(PumpSync.TemporaryBasalType.NORMAL))
+
+        plugin.getPumpStatus("test")
+
+        verify(podStateManager).activeTempBasalStartTime = null
+        verify(pumpSync).syncStopTemporaryBasalWithPumpId(any(), any(), eq(PumpType.OMNIPOD_5), eq("12345"), eq(false))
+    }
+
+    @Test
+    fun `a confirmed basal status preserves a record while a dose is unresolved`() = runBlocking<Unit> {
+        stubStatusPoll(DeliveryStatus.BASAL_ACTIVE)
+        whenever(podStateManager.pendingDoseCommand).thenReturn(pendingBolus(sequenceNumber = 4))
+        whenever(podStateManager.bolusPulsesRemaining).thenReturn(null)
+        whenever(pumpSync.expectedPumpState()).thenReturn(zeroTempBasalAlreadyRunning())
+
+        plugin.getPumpStatus("test")
+
+        verify(podStateManager, never()).pendingDoseCommand = null
+        verify(pumpSync, never()).syncStopTemporaryBasalWithPumpId(any(), any(), any(), any(), any())
+    }
+
+    @Test
+    fun `a suspended pod preserves the suspension record`() = runBlocking<Unit> {
+        stubStatusPoll(DeliveryStatus.SUSPENDED)
+        whenever(pumpSync.expectedPumpState()).thenReturn(zeroTempBasalAlreadyRunning())
+
+        plugin.getPumpStatus("test")
+
+        verify(pumpSync, never()).syncStopTemporaryBasalWithPumpId(any(), any(), any(), any(), any())
+        verify(pumpSync, never()).syncTemporaryBasalWithPumpId(any(), any(), any(), any(), any(), any(), any(), any())
+    }
+
+    @Test
+    fun `a driver suspended pod preserves the record even when the reply reports basal`() = runBlocking<Unit> {
+        stubStatusPoll(DeliveryStatus.BASAL_ACTIVE)
+        whenever(podStateManager.deliverySuspended).thenReturn(true)
+        whenever(pumpSync.expectedPumpState()).thenReturn(zeroTempBasalAlreadyRunning(PumpSync.TemporaryBasalType.NORMAL))
+
+        plugin.getPumpStatus("test")
+
+        verify(pumpSync, never()).syncStopTemporaryBasalWithPumpId(any(), any(), any(), any(), any())
+    }
+
+    @Test
+    fun `an unanswered status read preserves the record despite cached basal status`() = runBlocking<Unit> {
+        stubStatusPoll(DeliveryStatus.BASAL_ACTIVE, reply = false)
+        whenever(pumpSync.expectedPumpState()).thenReturn(zeroTempBasalAlreadyRunning())
+
+        plugin.getPumpStatus("test")
+
+        verify(pumpSync, never()).syncStopTemporaryBasalWithPumpId(any(), any(), any(), any(), any())
+    }
 
     @Test
     fun `syncStoppedDelivery records a zero temporary basal when no pod is activated`() {

@@ -371,13 +371,15 @@ class O5PumpPlugin @Inject constructor(
         if (podStateManager.ltk == null) {
             // Not paired yet - nothing to read, but AAPS still needs to be told that no
             // insulin is being delivered.
-            syncStoppedDelivery()
+            syncStoppedDelivery(endSuspensionRecord = false)
             updatePodWarnings()
             return
         }
         try {
-            fetchStatus().blockingAwait()
+            readDefaultStatus(requireResponse = true).blockingAwait()
             reconcilePendingDose()
+            endStaleTempBasal()
+            fetchStatusDiagnostics().blockingAwait()
             checkPodFault()
             // Self-healing preference sync: cheap no-op when nothing changed (see
             // updateAlertConfiguration()'s syncedAlertSettings guard), so piggybacking on
@@ -389,7 +391,8 @@ class O5PumpPlugin @Inject constructor(
         }
         // Outside the try on purpose: a pod that is gone is exactly the case where the read
         // above fails, and also the case where this matters most.
-        syncStoppedDelivery()
+        // Ending an existing record on a poll belongs to endStaleTempBasal after a reply.
+        syncStoppedDelivery(endSuspensionRecord = false)
         updatePodWarnings()
         syncPumpFlows()
     }
@@ -468,7 +471,7 @@ class O5PumpPlugin @Inject constructor(
      *
      * Internal (rather than private) to allow unit testing within this module.
      */
-    internal suspend fun syncStoppedDelivery() {
+    internal suspend fun syncStoppedDelivery(endSuspensionRecord: Boolean = true) {
         val delivering = podStateManager.activationProgress == ActivationProgress.COMPLETED &&
             !podStateManager.isPodKaput &&
             !podStateManager.deliverySuspended
@@ -480,7 +483,9 @@ class O5PumpPlugin @Inject constructor(
             // that started delivering by some other route. Only ever ends PUMP_SUSPEND records,
             // which only this driver writes - a zero temporary basal asked for by the loop has
             // a different type and must be left alone.
-            if (runningTempBasal != null &&
+            if (endSuspensionRecord &&
+                podStateManager.pendingDoseCommand == null &&
+                runningTempBasal != null &&
                 runningTempBasal.rate == 0.0 &&
                 runningTempBasal.type == PumpSync.TemporaryBasalType.PUMP_SUSPEND
             ) {
@@ -616,8 +621,31 @@ class O5PumpPlugin @Inject constructor(
             .ignoreElements()
 
     private fun fetchStatus(): Completable = readDefaultStatus()
-        .andThen(Completable.defer { fetchActivationTimeIfNeeded() })
+        .andThen(Completable.defer { fetchStatusDiagnostics() })
+
+    private fun fetchStatusDiagnostics(): Completable = fetchActivationTimeIfNeeded()
         .andThen(Completable.defer { fetchTriggeredAlertsIfNeeded() })
+
+    private suspend fun endStaleTempBasal() {
+        if (podStateManager.pendingDoseCommand != null || podStateManager.deliverySuspended) return
+        if (podStateManager.activationProgress != ActivationProgress.COMPLETED || podStateManager.isPodKaput) return
+        val status = podStateManager.deliveryStatus ?: return
+        val record = pumpSync.expectedPumpState().temporaryBasal ?: return
+        if (record.pumpType != PumpType.OMNIPOD_5) return
+        val stale = status.basalActive() ||
+            (status.tempBasalActive() && record.type == PumpSync.TemporaryBasalType.PUMP_SUSPEND &&
+                record.timestamp != podStateManager.activeTempBasalStartTime)
+        if (!stale) return
+
+        aapsLogger.info(LTag.PUMP, "O5 status $status supersedes the recorded temporary basal (${record.type})")
+        if (status.basalActive()) {
+            podStateManager.activeTempBasalStartTime = null
+            podStateManager.activeTempBasalRate = null
+            podStateManager.activeTempBasalDurationMinutes = null
+        }
+        val now = System.currentTimeMillis()
+        pumpSync.syncStopTemporaryBasalWithPumpId(now, now, PumpType.OMNIPOD_5, record.pumpSerial)
+    }
 
     /**
      * Status pages 5/1 carry diagnostic data only relevant once something's actually
