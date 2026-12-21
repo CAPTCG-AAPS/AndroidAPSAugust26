@@ -33,5 +33,19 @@ class StopDeliveryCommandTest {
         assertThat(encoded).asList().containsExactlyElementsIn(Hex.decodeHex("0242000308071F05494E532E078287").asList()).inOrder()
     }
 
+    @Test
+    fun `encode the temp basal stop sent to the expired Dash pod`() {
+        val encoded = StopDeliveryCommand.Builder()
+            .setUniqueId(0x1091)
+            .setSequenceNumber(2)
+            .setNonce(1229869870)
+            .setDeliveryType(StopDeliveryCommand.DeliveryType.TEMP_BASAL)
+            .setBeepType(BeepType.SILENT)
+            .build()
+            .encoded
+
+        assertThat(encoded.asList()).containsExactlyElementsIn("0000109108071f05494e532e028151".hexToByteArray().asList()).inOrder()
+    }
+
     // TODO test cancel bolus
 }
