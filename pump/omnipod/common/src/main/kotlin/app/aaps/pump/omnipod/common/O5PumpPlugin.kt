@@ -711,6 +711,20 @@ class O5PumpPlugin @Inject constructor(
             return
         }
 
+        if (pending.type == O5PodStateManager.PendingDoseType.TEMP_BASAL_START) {
+            when {
+                deliveryStatus?.tempBasalActive() == true -> {
+                    val rate = pending.requestedRate ?: return
+                    val duration = pending.requestedDurationMinutes ?: return
+                    recordTempBasal(pending, rate, duration)
+                    notificationManager.dismiss(NotificationId.OMNIPOD_TBR_ALERTS)
+                }
+                deliveryStatus?.basalActive() == true || deliveryStatus?.suspended() == true ->
+                    podStateManager.pendingDoseCommand = null
+            }
+            return
+        }
+
         val podSequence = podStateManager.sequenceNumberOfLastProgrammingCommand
         val sentSequence = pending.sequenceNumber
         if (pending.matchesBolusStop(podSequence) && deliveryStatus?.bolusDeliveringActive() != true) {
@@ -776,10 +790,7 @@ class O5PumpPlugin @Inject constructor(
                     finalizeBolus(pending, deliveredUnits)
                 }
 
-            O5PodStateManager.PendingDoseType.TEMP_BASAL_START   ->
-                if (podStateManager.deliveryStatus?.tempBasalActive() == true) {
-                    podStateManager.pendingDoseCommand = null
-                }
+            O5PodStateManager.PendingDoseType.TEMP_BASAL_START -> Unit // Settled above using delivery status.
 
             O5PodStateManager.PendingDoseType.TEMP_BASAL_CANCEL  ->
                 if (podStateManager.deliveryStatus?.tempBasalActive() != true) {
@@ -819,7 +830,7 @@ class O5PumpPlugin @Inject constructor(
     private suspend fun pendingDoseResolved(): Boolean {
         val pending = podStateManager.pendingDoseCommand ?: return true
         return try {
-            if (pending.type == O5PodStateManager.PendingDoseType.SUSPEND) {
+            if (pending.type == O5PodStateManager.PendingDoseType.SUSPEND || pending.type == O5PodStateManager.PendingDoseType.TEMP_BASAL_START) {
                 readDefaultStatus(requireResponse = true).blockingAwait()
             } else {
                 fetchStatus().blockingAwait()
@@ -1339,13 +1350,15 @@ class O5PumpPlugin @Inject constructor(
             avoidSequenceClash()
             val tempBasalBeeps = preferences.get(OmnipodBooleanPreferenceKey.TbrBeepsEnabled)
             val startedAt = System.currentTimeMillis()
-            podStateManager.pendingDoseCommand = O5PodStateManager.PendingDoseCommand(
+            val pending = O5PodStateManager.PendingDoseCommand(
                 type = O5PodStateManager.PendingDoseType.TEMP_BASAL_START,
                 requestedRate = podRate,
                 requestedDurationMinutes = durationInMinutes.toShort(),
                 startedAt = startedAt,
-                sequenceNumber = podStateManager.msgSequenceNumber.toShort()
+                sequenceNumber = podStateManager.msgSequenceNumber.toShort(),
+                tempBasalType = tbrType
             )
+            podStateManager.pendingDoseCommand = pending
             armStatusChecker()
             val cmd = ProgramTempBasalCommand.Builder()
                 .setUniqueId(requirePodId())
@@ -1357,20 +1370,7 @@ class O5PumpPlugin @Inject constructor(
                 .build()
             sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
 
-            pumpSync.syncTemporaryBasalWithPumpId(
-                timestamp = startedAt,
-                rate = PumpRate(podRate),
-                duration = T.mins(durationInMinutes.toLong()).msecs(),
-                isAbsolute = true,
-                type = tbrType,
-                pumpId = startedAt,
-                pumpType = PumpType.OMNIPOD_5,
-                pumpSerial = serialNumber()
-            )
-            podStateManager.activeTempBasalStartTime = startedAt
-            podStateManager.activeTempBasalRate = podRate
-            podStateManager.activeTempBasalDurationMinutes = durationInMinutes.toShort()
-            podStateManager.pendingDoseCommand = null
+            recordTempBasal(pending, podRate, durationInMinutes.toShort())
             if (needsBasalCorrection()) deliverBasalCorrection()
             pumpEnactResultProvider().success(true).enacted(true).isPercent(false).absolute(podRate).duration(durationInMinutes)
         } catch (e: Exception) {
@@ -1378,6 +1378,25 @@ class O5PumpPlugin @Inject constructor(
             notifyUncertain(NotificationId.OMNIPOD_TBR_ALERTS, rh.gs(R.string.omnipod_5_error_setting_temp_basal_might_have_failed))
             pumpEnactResultProvider().success(false).enacted(false)
         }
+    }
+
+    private suspend fun recordTempBasal(pending: O5PodStateManager.PendingDoseCommand, rate: Double, durationMinutes: Short) {
+        val duration = T.mins(durationMinutes.toLong()).msecs()
+        pumpSync.syncTemporaryBasalWithPumpId(
+            timestamp = pending.startedAt,
+            rate = PumpRate(rate),
+            duration = duration,
+            isAbsolute = true,
+            type = pending.tempBasalType ?: PumpSync.TemporaryBasalType.NORMAL,
+            pumpId = pending.startedAt,
+            pumpType = PumpType.OMNIPOD_5,
+            pumpSerial = serialNumber()
+        )
+        val stillWithinDuration = pending.startedAt + duration > System.currentTimeMillis()
+        podStateManager.activeTempBasalStartTime = pending.startedAt.takeIf { stillWithinDuration }
+        podStateManager.activeTempBasalRate = rate.takeIf { stillWithinDuration }
+        podStateManager.activeTempBasalDurationMinutes = durationMinutes.takeIf { stillWithinDuration }
+        podStateManager.pendingDoseCommand = null
     }
 
     override suspend fun setTempBasalPercent(percent: Int, durationInMinutes: Int, enforceNew: Boolean, tbrType: PumpSync.TemporaryBasalType): PumpEnactResult =

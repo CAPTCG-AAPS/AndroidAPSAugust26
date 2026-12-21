@@ -996,6 +996,50 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         verify(podStateManager).pendingDoseCommand = null
     }
 
+    @ParameterizedTest
+    @CsvSource("TEMP_BASAL_ACTIVE, 9", "BASAL_ACTIVE, 9", "BASAL_ACTIVE, 4")
+    fun `a later status settles a lost temp basal start reply`(status: DeliveryStatus, lastSequence: Short) = runBlocking<Unit> {
+        var pending: O5PodStateManager.PendingDoseCommand? = null
+        whenever(podStateManager.pendingDoseCommand).thenAnswer { pending }
+        doAnswer { pending = it.getArgument(0); Unit }.whenever(podStateManager).pendingDoseCommand = anyOrNull()
+        stubStatusPoll(DeliveryStatus.BASAL_ACTIVE)
+        whenever(podStateManager.msgSequenceNumber).thenReturn(4)
+        whenever(pumpSync.expectedPumpState()).thenReturn(noRunningTempBasal())
+        whenever(rh.gs(R.string.omnipod_5_error_setting_temp_basal_might_have_failed)).thenReturn("Temp basal uncertain")
+        whenever(bleManager.sendCommand(argThat<Command> { this is ProgramTempBasalCommand }, eq(DefaultStatusResponse::class))).thenAnswer {
+            Observable.just<PodEvent>(PodEvent.CommandSendNotConfirmed(it.getArgument(0)))
+                .concatWith(Observable.error(MessageIOException("Lost temp basal reply")))
+        }
+
+        val type = PumpSync.TemporaryBasalType.SUPERBOLUS
+        val result = plugin.setTempBasalAbsolute(0.38, 30, false, type)
+
+        assertThat(result.success).isFalse()
+        val startedAt = requireNotNull(pending).startedAt
+        verify(pumpSync, never()).syncTemporaryBasalWithPumpId(any(), any(), any(), any(), any(), any(), any(), any())
+
+        // A different programming sequence can be reported even while the temp basal is running.
+        stubStatusPoll(status)
+        whenever(podStateManager.sequenceNumberOfLastProgrammingCommand).thenReturn(lastSequence)
+        plugin.getPumpStatus("Recover temp basal")
+        plugin.getPumpStatus("Check that recovery is not repeated")
+
+        assertThat(pending).isNull()
+        if (status.tempBasalActive()) {
+            verify(pumpSync).syncTemporaryBasalWithPumpId(
+                eq(startedAt), argThat { cU == 0.35 }, eq(1_800_000L), eq(true),
+                eq(type), eq(startedAt), eq(PumpType.OMNIPOD_5), eq("12345")
+            )
+            verify(podStateManager).activeTempBasalStartTime = startedAt
+            verify(podStateManager).activeTempBasalRate = 0.35
+            verify(podStateManager).activeTempBasalDurationMinutes = 30
+            verify(notificationManager).dismiss(NotificationId.OMNIPOD_TBR_ALERTS)
+        } else {
+            verify(pumpSync, never()).syncTemporaryBasalWithPumpId(any(), any(), any(), any(), any(), any(), any(), any())
+            verify(podStateManager, never()).activeTempBasalRate = anyOrNull()
+        }
+    }
+
     @Test
     fun `reconcile is a no-op when nothing is pending`() {
         whenever(podStateManager.pendingDoseCommand).thenReturn(null)

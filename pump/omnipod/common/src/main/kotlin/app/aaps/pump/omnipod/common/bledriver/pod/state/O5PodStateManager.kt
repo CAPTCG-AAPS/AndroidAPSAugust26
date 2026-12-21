@@ -1,6 +1,7 @@
 package app.aaps.pump.omnipod.common.bledriver.pod.state
 
 import app.aaps.core.data.model.BS
+import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.pump.omnipod.common.bledriver.comm.pair.PairResult
 import app.aaps.pump.omnipod.common.bledriver.comm.session.EapSqn
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
@@ -206,7 +207,9 @@ interface O5PodStateManager {
          *  dose the pod really is delivering. */
         val confirmedByStatus: Boolean = false,
         /** Every attempted bolus stop may be the last programming command the pod accepted. */
-        val bolusStopSequences: List<Short>? = null
+        val bolusStopSequences: List<Short>? = null,
+        /** Original treatment type for a temp basal whose reply may be lost. */
+        val tempBasalType: PumpSync.TemporaryBasalType? = null
     ) : Serializable {
 
         internal fun matchesBolusStop(podSequence: Short?): Boolean =
