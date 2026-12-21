@@ -48,5 +48,8 @@ interface OmnipodDashManager {
 
     fun disconnect(closeGatt: Boolean = false)
 
+    /** Removes the phone's bond while the saved pod address is still available. */
+    fun removeBond()
+
     fun connect(stop: CountDownLatch): Observable<PodEvent>
 }

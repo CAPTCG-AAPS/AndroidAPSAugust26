@@ -24,6 +24,7 @@ import app.aaps.pump.omnipod.common.bledriver.pod.state.OmnipodDashPodStateManag
 import app.aaps.pump.omnipod.common.keys.DashStringNonPreferenceKey
 import app.aaps.pump.omnipod.dash.OmnipodDashPumpPlugin
 import app.aaps.pump.omnipod.dash.R
+import app.aaps.pump.omnipod.dash.driver.OmnipodDashManager
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
@@ -43,6 +44,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.anyVararg
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.isA
@@ -67,6 +69,7 @@ internal class DashOverviewViewModelTest {
 
     @Mock private lateinit var rh: ResourceHelper
     @Mock private lateinit var podStateManager: OmnipodDashPodStateManager
+    @Mock private lateinit var omnipodManager: OmnipodDashManager
     @Mock private lateinit var commandQueue: CommandQueue
     @Mock private lateinit var rxBus: RxBus
     @Mock private lateinit var dateUtil: DateUtil
@@ -105,10 +108,20 @@ internal class DashOverviewViewModelTest {
     }
 
     private fun createViewModel() = DashOverviewViewModel(
-        rh, podStateManager, omnipodDashPumpPlugin, commandQueue, rxBus, dateUtil,
+        rh, podStateManager, omnipodManager, omnipodDashPumpPlugin, commandQueue, rxBus, dateUtil,
         preferences, profileFunction, notificationManager, uiInteraction, config,
         aapsLogger, ch, context
     )
+
+    @Test
+    fun `discard removes the Bluetooth bond before clearing pod state`() {
+        createViewModel().confirmDiscardPod()
+
+        inOrder(omnipodManager, podStateManager) {
+            verify(omnipodManager).removeBond()
+            verify(podStateManager).reset()
+        }
+    }
 
     @Test
     fun `discard clears the old reservoir and last bolus without a status read`() = runBlocking<Unit> {

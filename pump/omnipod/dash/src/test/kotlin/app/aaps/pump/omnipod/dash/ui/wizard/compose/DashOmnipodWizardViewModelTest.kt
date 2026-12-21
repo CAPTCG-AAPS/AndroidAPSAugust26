@@ -42,6 +42,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
@@ -90,6 +91,16 @@ internal class DashOmnipodWizardViewModelTest {
             notificationManager, pumpSync, fabricPrivacy, insulinManager, profileFunction,
             profileRepository, persistenceLayer, pumpEnactResultProvider, logger, aapsSchedulers, rxBus
         )
+    }
+
+    @Test
+    fun `discard removes the Bluetooth bond before clearing pod state`() {
+        sut.discardPod()
+
+        inOrder(omnipodManager, podStateManager) {
+            verify(omnipodManager).removeBond()
+            verify(podStateManager).reset()
+        }
     }
 
     /** Runs the init of the wizard, which loads the insulins, so a test can choose one after it. */

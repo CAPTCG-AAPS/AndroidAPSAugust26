@@ -211,6 +211,6 @@ abstract class SharedBleManager(
             aapsLogger.error(LTag.PUMPBTCOMM, "removeBond ($connectionName): MAC address not found")
             return
         }
-        bleDeviceManager.removeBond(address)
+        bleDeviceManager.removeBondIfPresent(address)
     }
 }

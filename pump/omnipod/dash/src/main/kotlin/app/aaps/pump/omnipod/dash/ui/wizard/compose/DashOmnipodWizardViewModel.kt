@@ -221,6 +221,7 @@ class DashOmnipodWizardViewModel(
     // region Pod state queries
 
     override fun discardPod() {
+        omnipodManager.removeBond()
         podStateManager.reset()
         notificationManager.dismiss(NotificationId.OMNIPOD_POD_FAULT)
     }

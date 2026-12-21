@@ -52,6 +52,7 @@ import app.aaps.pump.omnipod.common.ui.compose.podExpiryRows
 import app.aaps.pump.omnipod.common.ui.wizard.compose.ActivationType
 import app.aaps.pump.omnipod.common.ui.wizard.compose.OmnipodOverviewEvent
 import app.aaps.pump.omnipod.dash.OmnipodDashPumpPlugin
+import app.aaps.pump.omnipod.dash.driver.OmnipodDashManager
 import app.aaps.pump.omnipod.dash.R
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
@@ -87,6 +88,7 @@ import app.aaps.pump.omnipod.common.R as CommonR
 class DashOverviewViewModel(
     private val rh: ResourceHelper,
     private val podStateManager: OmnipodDashPodStateManager,
+    private val omnipodManager: OmnipodDashManager,
     private val omnipodDashPumpPlugin: OmnipodDashPumpPlugin,
     private val commandQueue: CommandQueue,
     private val rxBus: RxBus,
@@ -441,6 +443,7 @@ class DashOverviewViewModel(
     }
 
     fun confirmDiscardPod() {
+        omnipodManager.removeBond()
         podStateManager.reset()
     }
 

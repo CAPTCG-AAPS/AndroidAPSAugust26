@@ -124,6 +124,8 @@ class OmnipodDashManagerImpl(
         bleManager.disconnect(closeGatt)
     }
 
+    override fun removeBond() = bleManager.removeBond()
+
     override fun connect(stop: CountDownLatch): Observable<PodEvent> {
         return observeConnectToPodWithStop(stop)
             .interceptPodEvents()
