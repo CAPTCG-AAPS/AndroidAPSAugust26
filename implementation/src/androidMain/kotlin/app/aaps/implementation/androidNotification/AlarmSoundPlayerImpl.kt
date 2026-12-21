@@ -102,18 +102,10 @@ class AlarmSoundPlayerImpl(
     private fun startVibrationLoop(): Boolean {
         val vibrator = vibrator(context)
         if (!vibrator.hasVibrator()) return false
-        val loop = VibrationEffect.createWaveform(VIBRATION_LOOP, 0)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-            vibrator.vibrate(loop, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
-        else vibrateBeforeAndroid13(vibrator, loop)
+        vibrator.vibrateFor(VibrationEffect.createWaveform(VIBRATION_LOOP, 0), alarm = true)
         vibrating = true
         return true
     }
-
-    // Android 12 has no VibrationAttributes: the usage comes with AudioAttributes, as the API asked then
-    @Suppress("DEPRECATION")
-    private fun vibrateBeforeAndroid13(vibrator: Vibrator, effect: VibrationEffect) =
-        vibrator.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
 
     private fun doPlay(sound: AlarmSound, ownerTag: String, breakThroughDnd: Boolean, ringtoneUri: String?) {
         // Idempotent: a re-request of the exact same sound by the same owner while it is already playing - or vibrating
@@ -266,3 +258,15 @@ class AlarmSoundPlayerImpl(
 
 /** The phone's vibrator. A phone without one (a tablet) reports it with `hasVibrator()`. */
 internal fun vibrator(context: Context): Vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
+
+/** On the usage of an alarm, which Do Not Disturb lets through, or else of a notification. */
+internal fun Vibrator.vibrateFor(effect: VibrationEffect, alarm: Boolean) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        vibrate(effect, VibrationAttributes.createForUsage(if (alarm) VibrationAttributes.USAGE_ALARM else VibrationAttributes.USAGE_NOTIFICATION))
+    else vibrateBeforeAndroid13(effect, alarm)
+}
+
+// Android 12 cannot make VibrationAttributes: the usage comes with AudioAttributes, as the API asked then
+@Suppress("DEPRECATION")
+private fun Vibrator.vibrateBeforeAndroid13(effect: VibrationEffect, alarm: Boolean) =
+    vibrate(effect, AudioAttributes.Builder().setUsage(if (alarm) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION).build())

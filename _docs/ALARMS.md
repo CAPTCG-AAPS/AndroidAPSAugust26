@@ -142,6 +142,10 @@ Alerts keep their three severities: CRITICAL, WARNING, INFO. The list of cards h
   the buttons unclear: "silence" is now for this alarm only). A rule has no silence length any more: where there is no button (a
   swipe, the watch, Mute), the BG kind decides (`BgAlert.silenceMinutes`: urgent low 15 min, lows and missed
   readings 30 min, highs 1 h). The pause planned ahead is only "Pause all BG alarms" on the BG alarms screen.
+- **Dismiss and Silence.** The alarm screen, Android notification and Wear now offer the actions supported by the alarm.
+  Dismiss of a glucose alarm goes to paired phones. Silence and swipes affect the phone that owns the notification or
+  is connected to the watch. A protected alarm keeps a quiet card after Dismiss and rings again when its quiet time
+  ends if the condition persists. On Android, a ringing alarm moves between the alarm screen and its notification.
 - **Scheduled alerts: ring at a time, unless cancelled before.** The platform books it in advance (a local
   notification on iOS, `AlarmManager` on Android), so it rings also when the app cannot run. It replaces four
   mechanisms of their own: `IosMissedReadingAlarm`, the eat reminder alarms, the automation reminder
@@ -479,28 +483,15 @@ rings because of it (decided 2026-11-21: acceptable).
 
 #### Between the phones
 
-- **A shared silence, chosen per phone.** A silence of a BG alarm is sent to the other phones, master and clients,
-  over the master-client link. Each phone decides whether it takes silences from the others: a parent can silence
-  the child's phone, or keep their own ringing. It replaces the Nightscout acknowledgement, which goes away with the
-  Nightscout alarms. A silence from a phone whose clock is far off is refused.
-- Built (2f, 2026-11-22), changed with the user: not a per-phone "take silences" setting, but the choice at the
-  moment of silencing. The alarm screen of a BG alarm has "Silence for N on every phone and close" next to the
-  silence of this phone; the notification, the watch, a swipe and the card silence this phone only. Every phone
-  uses the same rules for it to mean the same alarm: the BG rules and the urgent low threshold are one set, synced
-  both ways (`SyncDirection.Bidirectional`): set on the master, or on a client with the Admin role while the master
-  can be reached, the master deciding last writer wins. Each phone keeps only how it rings (Ring, Silent, Off, the
-  sound, the pause).
-  - The phone that silences does it on itself at once, never waiting for the way round: a client that is not
-    connected still stops ringing (`Alerts.silenceEverywhere`).
-  - A client sends it to the master as a signed client-control message `alert_silence` (role Meal assistant or
-    higher: it quiets the master's phone too). The master keeps its own and its clients' silences that hold now in
-    `StringNonKey.AlertSharedSilences`, a hot key, so its hot status doc takes the list to every client within
-    seconds. Each phone's BG alarms watch the key and silence the same alarm (`SharedSilence`, matched by source,
-    key and the occurrence's time within 10 minutes); one not raised there yet is held and applied when it is.
-  - Refused: a silence from a clock more than 5 minutes ahead, one longer than 4 hours, or one that is over.
-    Urgent low is silenced from another phone for 30 minutes at most, as on the phone itself.
-  - Offered only with client control on: on the master with a paired client, on a client when paired with a role
-    that may send it.
+- **Dismiss on paired phones.** Dismiss quiets the matching glucose alarm and hides its card until its usual quiet
+  period ends. Protected alarms keep their quiet cards. Silence only quiets this phone and leaves its card available.
+  The previous "On every phone" checkbox was removed.
+- Dismiss takes effect locally immediately. With client control enabled, a paired client with the Meal Assistant
+  role or higher sends Dismiss to the master over the existing `alert_silence` message. The master publishes active
+  dismissals through `StringNonKey.AlertSharedSilences`. Phones match the kind and occurrence and can apply a
+  dismissal that arrives before the matching alarm is raised. Each phone still controls how it rings.
+- If the client cannot reach the master when sending, the other phones may continue ringing. A dismissal from a
+  clock more than five minutes ahead, lasting more than four hours, or already expired is refused.
 - **Escalation (a later step).** A client can be set to ring only when the master has not answered within N minutes;
   optionally an SMS to a contact. It needs the shared silence.
 
