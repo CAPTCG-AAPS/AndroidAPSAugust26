@@ -35,6 +35,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
@@ -114,6 +115,72 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
                 }
             }
         whenever(history.getById(any())).thenAnswer { records.getValue(it.getArgument(0)) }
+    }
+
+    @Test
+    fun `a confirmed running temp basal clears a stale no-delivery record`() = runBlocking<Unit> {
+        givenNoDeliveryRecord(DeliveryStatus.TEMP_BASAL_ACTIVE)
+        whenever(rh.gs(R.string.temp_basal_out_of_sync)).thenReturn("out of sync")
+        whenever(rh.gs(R.string.cancelling_temp_basal_might_have_failed)).thenReturn("cancel uncertain")
+        whenever(sync.syncStopTemporaryBasalWithPumpId(any(), any(), any(), any(), any())).thenReturn(false)
+        whenever(sync.syncStopTemporaryBasalWithPumpId(any(), eq(42L), any(), any(), any())).thenReturn(true)
+        whenever(manager.stopTempBasal(any())).thenReturn(podAnswer())
+
+        plugin.getPumpStatus("KeepAlive")
+
+        verify(sync).syncStopTemporaryBasalWithPumpId(any(), eq(42L), any(), any(), any())
+        verify(manager).stopTempBasal(any())
+        verify(state).tempBasal = null
+        assertThat(active).isNull()
+    }
+
+    @Test
+    fun `an unanswered status read preserves the no-delivery record despite cached temp basal status`() = runBlocking<Unit> {
+        givenNoDeliveryRecord(DeliveryStatus.TEMP_BASAL_ACTIVE)
+        whenever(manager.getStatus(any())).thenReturn(podAnswer())
+
+        assertNoDeliveryRecordPreserved()
+    }
+
+    @Test
+    fun `a running temp basal preserves its matching no-delivery record`() = runBlocking<Unit> {
+        givenNoDeliveryRecord(DeliveryStatus.TEMP_BASAL_ACTIVE)
+        whenever(state.tempBasal).thenReturn(OmnipodDashPodStateManager.TempBasal(60_000L, 0.0, 30))
+
+        assertNoDeliveryRecordPreserved()
+    }
+
+    @Test
+    fun `a suspended pod preserves its no-delivery record`() = runBlocking<Unit> {
+        givenNoDeliveryRecord(DeliveryStatus.SUSPENDED)
+        whenever(state.isSuspended).thenReturn(true)
+
+        assertNoDeliveryRecordPreserved()
+    }
+
+    @Test
+    fun `a faulted pod preserves its no-delivery record even with a temp basal status`() = runBlocking<Unit> {
+        givenNoDeliveryRecord(DeliveryStatus.TEMP_BASAL_ACTIVE)
+        whenever(state.isPodKaput).thenReturn(true)
+
+        assertNoDeliveryRecordPreserved()
+    }
+
+    private suspend fun givenNoDeliveryRecord(deliveryStatus: DeliveryStatus) {
+        val record = PumpSync.PumpState.TemporaryBasal(
+            60_000L, 30 * 60_000L, 0.0, true, PumpSync.TemporaryBasalType.PUMP_SUSPEND, 42L, 42L
+        )
+        whenever(sync.expectedPumpState()).thenReturn(PumpSync.PumpState(record, null, null, null, "12345"))
+        whenever(state.deliveryStatus).thenReturn(deliveryStatus)
+        val reply = PodEvent.ResponseReceived(mock<GetStatusCommand>(), mock<DefaultStatusResponse>())
+        whenever(manager.getStatus(any())).thenReturn(Observable.just<PodEvent>(reply))
+    }
+
+    private suspend fun assertNoDeliveryRecordPreserved() {
+        plugin.getPumpStatus("KeepAlive")
+
+        verify(sync, never()).syncStopTemporaryBasalWithPumpId(any(), any(), any(), any(), any())
+        verify(manager, never()).stopTempBasal(any())
     }
 
     @Test

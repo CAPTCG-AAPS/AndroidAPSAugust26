@@ -362,12 +362,12 @@ class OmnipodDashPumpPlugin(
         syncPumpFlows()
     }
 
-    private fun getPodStatus(): Completable = Completable.concat(
-        listOf(
-            omnipodManager
-                .getStatus(ResponseType.StatusResponseType.DEFAULT_STATUS_RESPONSE)
-                .ignoreElements(),
-            Completable.defer {
+    private fun getPodStatus(): Completable = Completable.defer {
+        var confirmedStatus = false
+        omnipodManager.getStatus(ResponseType.StatusResponseType.DEFAULT_STATUS_RESPONSE)
+            .doOnNext { if (it is PodEvent.ResponseReceived && it.response is DefaultStatusResponse) confirmedStatus = true }
+            .ignoreElements()
+            .andThen(Completable.defer {
                 if (podStateManager.activeCommand == null) {
                     Completable.complete()
                 } else {
@@ -377,11 +377,10 @@ class OmnipodDashPumpPlugin(
                                 .flatMapCompletable { rxCompletable(Dispatchers.IO) { handleCommandConfirmation(it) } }
                         })
                 }
-            },
-            verifyPumpState(),
-            checkPodKaput(),
-        )
-    )
+            })
+            .andThen(Completable.defer { verifyPumpState(confirmedStatus) })
+            .andThen(checkPodKaput())
+    }
 
     private fun checkPodKaput(): Completable = rxCompletable(Dispatchers.IO) {
         if (podStateManager.isPodKaput) {
@@ -1015,7 +1014,7 @@ class OmnipodDashPumpPlugin(
         return ret
     }
 
-    private fun observeNoActiveTempBasal(): Completable {
+    private fun observeNoActiveTempBasal(reconcilePumpState: Boolean = true): Completable {
         return Completable.defer {
             if (podStateManager.deliveryStatus?.tempBasalActive() == false) {
                 // TODO: what happens if we try to cancel nonexistent temp basal?
@@ -1028,7 +1027,8 @@ class OmnipodDashPumpPlugin(
                     historyEntry = history.createRecord(OmnipodCommandType.CANCEL_TEMPORARY_BASAL),
                     command = omnipodManager.stopTempBasal(hasTempBasalBeepEnabled()).ignoreElements(),
                     // The old temp basal may already have ended. The replacement has its own confirmation.
-                    failWhenNotTaken = false
+                    failWhenNotTaken = false,
+                    reconcilePumpState = reconcilePumpState
                 ).doOnComplete {
                     notifyOnUnconfirmed(
                         NotificationId.OMNIPOD_TBR_ALERTS,
@@ -1378,7 +1378,8 @@ class OmnipodDashPumpPlugin(
         post: Completable = Completable.complete(),
         checkNoActiveCommand: Boolean = true,
         avoidSequenceClash: Boolean = true,
-        failWhenNotTaken: Boolean = true
+        failWhenNotTaken: Boolean = true,
+        reconcilePumpState: Boolean = true
     ): Completable = Completable.defer {
         var denied = false
         Completable.concat(
@@ -1402,7 +1403,7 @@ class OmnipodDashPumpPlugin(
                         denied = !confirmation.success
                         rxCompletable(Dispatchers.IO) { handleCommandConfirmation(confirmation) }
                     },
-                verifyPumpState(),
+                if (reconcilePumpState) verifyPumpState() else Completable.complete(),
                 checkPodKaput(),
                 refreshOverview(),
                 Completable.defer {
@@ -1619,11 +1620,17 @@ class OmnipodDashPumpPlugin(
         }
     }
 
-    private fun verifyPumpState(): Completable = rxCompletable(Dispatchers.IO) {
+    private fun verifyPumpState(confirmedStatus: Boolean = false): Completable = rxCompletable(Dispatchers.IO) {
         val expectedState = pumpSync.expectedPumpState()
         aapsLogger.debug(LTag.PUMP, "verifyPumpState, AAPS: ${expectedState.temporaryBasal} Pump: ${podStateManager.deliveryStatus}")
         val tbr = expectedState.temporaryBasal
-        if (tbr != null && podStateManager.deliveryStatus?.basalActive() == true) {
+        val reported = podStateManager.deliveryStatus
+        val noDeliveryRecord = tbr?.type == PumpSync.TemporaryBasalType.PUMP_SUSPEND
+        val podCanDeliver = !podStateManager.isSuspended && !podStateManager.isPodKaput
+        val staleNoDeliveryRecord = confirmedStatus && tbr != null && noDeliveryRecord && reported?.tempBasalActive() == true &&
+            podStateManager.isPodRunning && podCanDeliver && podStateManager.activeCommand == null &&
+            tbr.timestamp != podStateManager.tempBasal?.startTime
+        if (tbr != null && (staleNoDeliveryRecord || (reported?.basalActive() == true && (!noDeliveryRecord || podCanDeliver)))) {
             aapsLogger.error(LTag.PUMP, "AAPS expected a TBR running but pump has no TBR running! AAPS: ${expectedState.temporaryBasal} Pump: ${podStateManager.deliveryStatus}")
             // Alert user
             val sound = if (hasBolusErrorBeepEnabled()) AlarmSound.BOLUS_ERROR else null
@@ -1636,7 +1643,12 @@ class OmnipodDashPumpPlugin(
                 serialNumber()
             )
             aapsLogger.info(LTag.PUMP, "syncStopTemporaryBasalWithPumpId ret=$ret pumpId=${tbr.id}")
-            podStateManager.tempBasal = null
+            if (staleNoDeliveryRecord) {
+                // Reuse the existing handling for a pod temp basal with no matching AAPS record.
+                if (ret) cancelUntrackedTempBasal()
+            } else {
+                podStateManager.tempBasal = null
+            }
         } else if (tbr == null && podStateManager.deliveryStatus?.tempBasalActive() == true) {
             aapsLogger.error(LTag.PUMP, "AAPS expected no TBR running but pump has a TBR running! AAPS: ${expectedState.temporaryBasal} Pump: ${podStateManager.deliveryStatus}")
             // Alert user
@@ -1645,12 +1657,13 @@ class OmnipodDashPumpPlugin(
             // If this is reached is reached there is probably a something wrong with the time (maybe it has changed?).
             // No way to calculate the TBR end time and update pumpSync properly.
             // Cancel TBR running on Pump
-            observeNoActiveTempBasal()
-                .concatWith(
-                    podStateManager.updateActiveCommand()
-                        .flatMapCompletable { rxCompletable(Dispatchers.IO) { handleCommandConfirmation(it) } })
-                .await()
+            cancelUntrackedTempBasal()
         }
+    }
+
+    private suspend fun cancelUntrackedTempBasal() {
+        // A missing cancel reply must not recursively trigger another cancel during verification.
+        observeNoActiveTempBasal(reconcilePumpState = false).await()
     }
 
     private fun showErrorDialog(message: String, sound: AlarmSound?) {
