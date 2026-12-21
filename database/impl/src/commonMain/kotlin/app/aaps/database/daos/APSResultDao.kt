@@ -17,6 +17,9 @@ internal interface APSResultDao : TraceableDao<APSResult> {
     @Query("DELETE FROM $TABLE_APS_RESULTS WHERE timestamp < :than")
     override suspend fun deleteOlderThan(than: Long): Int
 
+    @Query("SELECT MIN(timestamp) FROM $TABLE_APS_RESULTS")
+    suspend fun getOldestTimestamp(): Long?
+
     @Query("DELETE FROM $TABLE_APS_RESULTS WHERE referenceId IS NOT NULL")
     override suspend fun deleteTrackedChanges(): Int
 
