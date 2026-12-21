@@ -4,7 +4,6 @@ import static com.google.common.truth.Truth.assertThat;
 
 import org.joda.time.Duration;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Disabled;
 
 import app.aaps.core.utils.pump.ByteUtil;
 import app.aaps.pump.omnipod.eros.driver.definition.DeliveryStatus;
@@ -161,7 +160,6 @@ class PodInfoDetailedStatusTest {
     }
 
     @Test
-    @Disabled("Enable when the Eros detailed-status decoder scales the combined reservoir pulse count")
     void testReservoirLevelCombinesHighAndLowByteBeforeScaling() {
         // encodedData[11] low 2 bits = 1 -> high tick contribution = 1 << 8 = 256
         // encodedData[12] = 0x2c (44) -> low tick contribution = 44
