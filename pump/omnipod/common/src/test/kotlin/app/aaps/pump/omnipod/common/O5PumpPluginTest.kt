@@ -37,7 +37,9 @@ import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlarmType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlertType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.DeliveryStatus
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.O5_FIXED_NONCE
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.ProgramReminder
 import app.aaps.pump.omnipod.common.bledriver.pod.state.InMemoryO5PodStateManager
 import app.aaps.pump.omnipod.common.bledriver.pod.state.O5PodStateManager
 import app.aaps.pump.omnipod.common.keys.OmnipodBooleanPreferenceKey
@@ -59,6 +61,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.Mock
 import org.mockito.kotlin.any
@@ -1157,11 +1160,28 @@ class O5PumpPluginTest : TestBaseWithProfile() {
     }
 
     @Test
-    fun `a lost bolus reply is settled by the immediate status read`() = runBlocking {
-        checkLostBolusReply(statusAnswers = true)
+    fun `a sub-pulse bolus is rejected before sending or recording a dose`() = runBlocking<Unit> {
+        whenever(rh.gs(R.string.omnipod_5_error_bolus_too_small)).thenReturn("Too small")
+        whenever(podStateManager.reservoirPulsesRemaining).thenReturn(250)
+
+        val result = plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = 0.03 })
+
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isFalse()
+        assertThat(result.bolusDelivered).isEqualTo(0.0)
+        assertThat(result.comment).isEqualTo("Too small")
+        verify(bleManager, never()).sendCommand(any(), any())
+        verify(podStateManager, never()).pendingDoseCommand = anyOrNull()
+        verify(pumpSync, never()).syncBolusWithPumpId(any<Long>(), any(), any(), any<Long>(), any(), any<String>())
     }
 
-    private suspend fun checkLostBolusReply(statusAnswers: Boolean) {
+    @ParameterizedTest
+    @CsvSource("3.0, 3.0", "0.15, 0.15", "0.38, 0.35")
+    fun `a lost bolus reply is settled and records the floored command amount`(requested: Double, expected: Double) = runBlocking {
+        checkLostBolusReply(statusAnswers = true, requested = requested, expected = expected)
+    }
+
+    private suspend fun checkLostBolusReply(statusAnswers: Boolean, requested: Double = 3.0, expected: Double = 3.0) {
         var pending: O5PodStateManager.PendingDoseCommand? = null
         var completedAt: Long? = null
         var delivered: Double? = null
@@ -1198,13 +1218,29 @@ class O5PumpPluginTest : TestBaseWithProfile() {
             }
         }
 
-        val result = plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = 3.0; it.bolusType = BS.Type.NORMAL })
+        val result = plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = requested; it.bolusType = BS.Type.NORMAL })
 
         verify(bleManager).sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))
         assertThat(result.success).isEqualTo(statusAnswers)
         assertThat(result.enacted).isEqualTo(statusAnswers)
         if (statusAnswers) {
-            assertThat(result.bolusDelivered).isEqualTo(3.0)
+            assertThat(result.bolusDelivered).isEqualTo(expected)
+            val expectedCommand = ProgramBolusCommand.Builder()
+                .setUniqueId(12345)
+                .setSequenceNumber(4)
+                .setNonce(O5_FIXED_NONCE)
+                .setNumberOfUnits(expected)
+                .setDelayBetweenPulsesInEighthSeconds(16)
+                .setProgramReminder(ProgramReminder(atStart = false, atEnd = false, atInterval = 0))
+                .setO5BolusInfo(mealUnits = 0.0, correctionUnits = expected)
+                .build()
+            verify(bleManager).sendCommand(argThat<Command> {
+                this is ProgramBolusCommand && encoded.contentEquals(expectedCommand.encoded)
+            }, eq(DefaultStatusResponse::class))
+            verify(podStateManager).pendingDoseCommand = argThat { requestedUnits == expected && !bolusRecordExpected }
+            verify(pumpSync, atLeast(1)).syncBolusWithPumpId(
+                any<Long>(), eq(PumpInsulin(expected)), eq(BS.Type.NORMAL), any<Long>(), eq(PumpType.OMNIPOD_5), any<String>()
+            )
             assertThat(pending).isNull()
             verify(notificationManager, never()).post(NotificationId.OMNIPOD_POD_FAULT, "Delivery uncertain", sound = AlarmSound.BOLUS_ERROR)
         } else {
@@ -1319,6 +1355,39 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         verify(bleManager, never()).sendCommand(argThat<Command> { this is ProgramBolusCommand }, any())
         verify(podStateManager, never()).pendingDoseCommand = anyOrNull()
         verify(pumpSync, never()).syncBolusWithPumpId(any<Long>(), any(), any(), any<Long>(), any(), any<String>())
+    }
+
+    @ParameterizedTest
+    @CsvSource("0.15, 0.15", "0.38, 0.35")
+    fun `temp basal command and records use the same floored rate`(requested: Double, expected: Double) = runBlocking<Unit> {
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.BASAL_ACTIVE)
+        whenever(podStateManager.msgSequenceNumber).thenReturn(4)
+        whenever(bleManager.sendCommand(any(), eq(DefaultStatusResponse::class))).thenAnswer {
+            Observable.just<PodEvent>(PodEvent.ResponseReceived(it.getArgument(0), mock<DefaultStatusResponse>()))
+        }
+
+        val result = plugin.setTempBasalAbsolute(requested, 30, false, PumpSync.TemporaryBasalType.NORMAL)
+
+        assertThat(result.success).isTrue()
+        assertThat(result.absolute).isEqualTo(expected)
+        val expectedCommand = ProgramTempBasalCommand.Builder()
+            .setUniqueId(12345)
+            .setSequenceNumber(4)
+            .setNonce(O5_FIXED_NONCE)
+            .setProgramReminder(ProgramReminder(atStart = false, atEnd = false, atInterval = 0))
+            .setRateInUnitsPerHour(expected)
+            .setDurationInMinutes(30)
+            .build()
+        verify(bleManager).sendCommand(argThat<Command> {
+            this is ProgramTempBasalCommand && encoded.contentEquals(expectedCommand.encoded)
+        }, eq(DefaultStatusResponse::class))
+        verify(podStateManager).pendingDoseCommand = argThat { requestedRate == expected }
+        verify(podStateManager).activeTempBasalRate = expected
+        verify(pumpSync).syncTemporaryBasalWithPumpId(
+            any(), argThat { cU == expected }, any(), eq(true),
+            eq(PumpSync.TemporaryBasalType.NORMAL), any(), eq(PumpType.OMNIPOD_5), any()
+        )
     }
 
     @Test
