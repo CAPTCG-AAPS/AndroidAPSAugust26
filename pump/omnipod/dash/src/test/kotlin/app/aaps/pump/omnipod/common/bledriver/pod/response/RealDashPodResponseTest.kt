@@ -9,7 +9,7 @@ import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
-/** Captured Dash firmware 4.10.0 responses from Nightscout commits b20b91c34d, 2155156668, c9aa87e874, and 76f87dc19d. */
+/** Captured Dash firmware 4.10.0 responses from Nightscout commits b20b91c34d, 2155156668, c9aa87e874, 76f87dc19d, and 86424bebf3. */
 class RealDashPodResponseTest {
 
     @Test
@@ -225,6 +225,30 @@ class RealDashPodResponseTest {
             bolusPulsesRemaining = 0,
             minutes = 4151,
             reservoirPulses = 281
+        )
+    }
+
+    @Test
+    fun `a test beep advances the last programming sequence while the temp basal continues`() {
+        // Captured from the same Dash pod. No other command was sent between the status read and the test beep.
+        val before = parse("00001091040a1d2800d3f000001477ff8308", sequence = 1) as DefaultStatusResponse
+        val beep = parse("000010910c0a1d2800d49000001497ff8303", sequence = 3) as DefaultStatusResponse
+
+        before.shows(
+            delivery = DeliveryStatus.TEMP_BASAL_ACTIVE,
+            pod = PodStatus.RUNNING_ABOVE_MIN_VOLUME,
+            totalPulses = 423,
+            lastProgrammingSequence = 14,
+            bolusPulsesRemaining = 0,
+            minutes = 1309
+        )
+        beep.shows(
+            delivery = DeliveryStatus.TEMP_BASAL_ACTIVE,
+            pod = PodStatus.RUNNING_ABOVE_MIN_VOLUME,
+            totalPulses = 425,
+            lastProgrammingSequence = 2,
+            bolusPulsesRemaining = 0,
+            minutes = 1317
         )
     }
 
