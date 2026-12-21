@@ -1095,7 +1095,12 @@ class OmnipodDashPumpPlugin(
                 rh.gs(R.string.cancel_temp_basal_result_is_uncertain),
                 AlarmSound.BOLUS_ERROR, // TODO: add setting for this
             )
-        }.toPumpEnactResultImpl()
+        }.andThen(requireCommandConfirmation(R.string.cancel_temp_basal_result_is_uncertain)).toPumpEnactResultImpl()
+    }
+
+    private fun requireCommandConfirmation(messageId: Int): Completable = Completable.defer {
+        if (podStateManager.activeCommand == null) Completable.complete()
+        else Completable.error(IllegalStateException(rh.gs(messageId)))
     }
 
     private fun notifyOnUnconfirmed(notificationId: NotificationId, msg: String, sound: AlarmSound?, level: NotificationLevel = NotificationLevel.IMPORTANT) {
@@ -1177,6 +1182,7 @@ class OmnipodDashPumpPlugin(
             executeProgrammingCommand(
                 historyEntry = history.createRecord(commandType = OmnipodCommandType.ACKNOWLEDGE_ALERTS),
                 command = omnipodManager.silenceAlerts(it).ignoreElements(),
+                post = requireCommandConfirmation(R.string.command_not_confirmed),
             ).toPumpEnactResultImpl()
         } ?: pumpEnactResultProvider().success(false).enacted(false).comment("No active alerts") // TODO i18n
     }
@@ -1212,7 +1218,8 @@ class OmnipodDashPumpPlugin(
                 pre = observeDeliverySuspended(),
                 historyEntry = history.createRecord(OmnipodCommandType.RESUME_DELIVERY, basalProfileRecord = BasalValuesRecord(it.getBasalValues().toList())),
                 command = omnipodManager.setBasalProgram(mapProfileToBasalProgram(it, PumpType.OMNIPOD_DASH), hasBasalBeepEnabled())
-                    .ignoreElements()
+                    .ignoreElements(),
+                post = requireCommandConfirmation(R.string.unconfirmed_resumedelivery_command_please_refresh_pod_status)
             ).doFinally {
                 notifyOnUnconfirmed(
                     NotificationId.FAILED_UPDATE_PROFILE,

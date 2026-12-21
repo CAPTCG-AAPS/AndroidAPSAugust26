@@ -3,6 +3,7 @@ package app.aaps.pump.omnipod.dash
 import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.DetailedBolusInfo
+import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
@@ -10,6 +11,7 @@ import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
 import app.aaps.pump.omnipod.common.bledriver.pod.command.GetStatusCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlertType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.BolusType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.DeliveryStatus
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodConstants
@@ -26,6 +28,8 @@ import app.aaps.pump.omnipod.common.history.data.InitialResult
 import app.aaps.pump.omnipod.common.keys.DashStringNonPreferenceKey
 import app.aaps.pump.omnipod.common.queue.command.CommandDeliverBasalCorrection
 import app.aaps.pump.omnipod.common.queue.command.CommandPlayTestBeep
+import app.aaps.pump.omnipod.common.queue.command.CommandResumeDelivery
+import app.aaps.pump.omnipod.common.queue.command.CommandSilenceAlerts
 import app.aaps.pump.omnipod.common.queue.command.CommandUpdateAlertConfiguration
 import app.aaps.pump.omnipod.dash.driver.OmnipodDashManager
 import app.aaps.pump.omnipod.dash.history.DashHistory
@@ -38,6 +42,7 @@ import io.reactivex.rxjava3.core.Maybe
 import io.reactivex.rxjava3.core.Observable
 import io.reactivex.rxjava3.core.Single
 import java.time.ZonedDateTime
+import java.util.EnumSet
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -127,6 +132,62 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
                 }
             }
         whenever(history.getById(any())).thenAnswer { records.getValue(it.getArgument(0)) }
+    }
+
+    @Test
+    fun `an unanswered temp basal cancel reports failure and remains pending`() = runBlocking<Unit> {
+        podAnswers = false
+        val message = "Cancel temp basal result is uncertain"
+        whenever(rh.gs(R.string.cancel_temp_basal_result_is_uncertain)).thenReturn(message)
+        whenever(state.tempBasalActive).thenReturn(true)
+        whenever(state.deliveryStatus).thenReturn(DeliveryStatus.TEMP_BASAL_ACTIVE)
+        val pumpState = sync.expectedPumpState()
+        val tempBasal = PumpSync.PumpState.TemporaryBasal(
+            60_000L, 30 * 60_000L, 1.0, true, PumpSync.TemporaryBasalType.NORMAL, 42L, 42L
+        )
+        whenever(sync.expectedPumpState()).thenReturn(pumpState.copy(temporaryBasal = tempBasal))
+        whenever(manager.stopTempBasal(any())).thenReturn(podAnswer())
+
+        val result = plugin.cancelTempBasal(true)
+
+        assertUnconfirmed(result, OmnipodCommandType.CANCEL_TEMPORARY_BASAL, message)
+        verify(sync, never()).syncStopTemporaryBasalWithPumpId(any(), any(), any(), any(), any())
+    }
+
+    @Test
+    fun `an unanswered silence alerts command reports failure and remains pending`() {
+        podAnswers = false
+        val message = "The Pod did not confirm the command"
+        whenever(rh.gs(R.string.command_not_confirmed)).thenReturn(message)
+        val alerts = EnumSet.of(AlertType.EXPIRATION)
+        whenever(state.activeAlerts).thenReturn(alerts)
+        whenever(manager.silenceAlerts(alerts)).thenReturn(podAnswer())
+
+        val result = plugin.executeCustomCommand(CommandSilenceAlerts())
+
+        assertUnconfirmed(result, OmnipodCommandType.ACKNOWLEDGE_ALERTS, message)
+    }
+
+    @Test
+    fun `an unanswered resume delivery reports failure and remains pending`() {
+        podAnswers = false
+        val message = "Resume delivery is unconfirmed"
+        whenever(rh.gs(R.string.unconfirmed_resumedelivery_command_please_refresh_pod_status)).thenReturn(message)
+        whenever(state.deliveryStatus).thenReturn(DeliveryStatus.SUSPENDED)
+        whenever(state.isSuspended).thenReturn(true)
+        whenever(manager.setBasalProgram(any(), any())).thenReturn(podAnswer())
+
+        val result = plugin.executeCustomCommand(CommandResumeDelivery())
+
+        assertUnconfirmed(result, OmnipodCommandType.RESUME_DELIVERY, message)
+    }
+
+    private fun assertUnconfirmed(result: PumpEnactResult, commandType: OmnipodCommandType, message: String) {
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isFalse()
+        assertThat(result.comment).isEqualTo(message)
+        val pending = requireNotNull(active)
+        assertThat(records.getValue(pending.historyId).commandType).isEqualTo(commandType)
     }
 
     @Test
