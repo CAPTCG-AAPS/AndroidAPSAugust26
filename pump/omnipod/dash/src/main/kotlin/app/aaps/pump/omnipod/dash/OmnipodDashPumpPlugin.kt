@@ -367,9 +367,17 @@ class OmnipodDashPumpPlugin(
             omnipodManager
                 .getStatus(ResponseType.StatusResponseType.DEFAULT_STATUS_RESPONSE)
                 .ignoreElements(),
-            history.updateFromState(podStateManager),
-            podStateManager.updateActiveCommand()
-                .flatMapCompletable { rxCompletable(Dispatchers.IO) { handleCommandConfirmation(it) } },
+            Completable.defer {
+                if (podStateManager.activeCommand == null) {
+                    Completable.complete()
+                } else {
+                    history.updateFromState(podStateManager)
+                        .andThen(Completable.defer {
+                            podStateManager.updateActiveCommand()
+                                .flatMapCompletable { rxCompletable(Dispatchers.IO) { handleCommandConfirmation(it) } }
+                        })
+                }
+            },
             verifyPumpState(),
             checkPodKaput(),
         )

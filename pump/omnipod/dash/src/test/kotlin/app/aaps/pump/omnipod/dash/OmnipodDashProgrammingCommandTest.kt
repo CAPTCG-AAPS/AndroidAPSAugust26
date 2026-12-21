@@ -117,6 +117,32 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
     }
 
     @Test
+    fun `an idle status read skips command history and reconciliation`() = runBlocking<Unit> {
+        plugin.getPumpStatus("KeepAlive")
+
+        verify(manager).getStatus(ResponseType.StatusResponseType.DEFAULT_STATUS_RESPONSE)
+        verify(history, never()).updateFromState(any())
+        verify(state, never()).updateActiveCommand()
+    }
+
+    @Test
+    fun `a status read reconciles a pending command`() = runBlocking<Unit> {
+        val now = System.currentTimeMillis()
+        records[1] = HistoryRecord(1, now, now, OmnipodCommandType.PLAY_TEST_BEEP, InitialResult.SENT, null, null, null, null)
+        active = OmnipodDashPodStateManager.ActiveCommand(
+            nextNumber, 0, historyId = 1, sendError = null, basalProgram = null, tempBasal = null, requestedBolus = null
+        )
+
+        plugin.getPumpStatus("KeepAlive")
+
+        verify(manager).getStatus(ResponseType.StatusResponseType.DEFAULT_STATUS_RESPONSE)
+        verify(history).updateFromState(state)
+        verify(state).updateActiveCommand()
+        verify(history).getById(1)
+        assertThat(active).isNull()
+    }
+
+    @Test
     fun `a fresh status reply clears a Dash sequence collision before programming`() {
         whenever(state.sequenceNumberOfLastProgrammingCommand).thenReturn(0)
         val read = ResponseType.StatusResponseType.DEFAULT_STATUS_RESPONSE
