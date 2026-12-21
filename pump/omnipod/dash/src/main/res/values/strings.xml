@@ -43,4 +43,5 @@
 
     <string name="command_not_taken">The Pod did not take the command.</string>
     <string name="test_beep_not_confirmed">The Pod did not confirm the test beep.</string>
+    <string name="alert_settings_not_confirmed">The Pod did not confirm the alert settings.</string>
 </resources>

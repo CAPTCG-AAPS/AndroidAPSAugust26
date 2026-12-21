@@ -96,6 +96,7 @@ import io.reactivex.rxjava3.core.Completable
 import io.reactivex.rxjava3.core.Observable
 import io.reactivex.rxjava3.core.Single
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -108,6 +109,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.rx3.await
 import kotlinx.coroutines.rx3.rxCompletable
+import java.util.concurrent.atomic.AtomicInteger
 import java.time.Duration
 import java.time.ZonedDateTime
 import java.util.concurrent.CountDownLatch
@@ -167,10 +169,13 @@ class OmnipodDashPumpPlugin(
     @Volatile var stopConnecting: CountDownLatch? = null
     private var scope: CoroutineScope? = null
 
+    private val alertSettingsRetries = AtomicInteger()
+
     companion object {
 
         private const val BOLUS_RETRY_INTERVAL_MS = 2000.toLong()
         private const val BOLUS_RETRIES = 5 // number of retries for cancel/get bolus status
+        private const val MAX_ALERT_SETTINGS_RETRIES = 3
         private const val STATUS_CHECK_INTERVAL_MS = (60L * 1000)
         private const val RESERVOIR_OVER_50_UNITS_DEFAULT = 75.0
 
@@ -375,7 +380,7 @@ class OmnipodDashPumpPlugin(
                     history.updateFromState(podStateManager)
                         .andThen(Completable.defer {
                             podStateManager.updateActiveCommand()
-                                .flatMapCompletable { rxCompletable(Dispatchers.IO) { handleCommandConfirmation(it) } }
+                                .flatMapCompletable { rxCompletable(Dispatchers.IO) { handleCommandConfirmation(it, settledByStatus = true) } }
                         })
                 }
             })
@@ -533,7 +538,10 @@ class OmnipodDashPumpPlugin(
             preferences.observe(OmnipodIntPreferenceKey.ExpirationAlarmHours).drop(1).map {},
             preferences.observe(OmnipodBooleanPreferenceKey.LowReservoirAlert).drop(1).map {},
             preferences.observe(OmnipodIntPreferenceKey.LowReservoirAlertUnits).drop(1).map {},
-        ).collectResilient(newScope, aapsLogger, LTag.PUMP) { commandQueue.customCommand(CommandUpdateAlertConfiguration()) }
+        ).collectResilient(newScope, aapsLogger, LTag.PUMP) {
+            alertSettingsRetries.set(0)
+            commandQueue.customCommand(CommandUpdateAlertConfiguration())
+        }
     }
 
     override suspend fun onStop() {
@@ -1190,6 +1198,7 @@ class OmnipodDashPumpPlugin(
         val ret = executeProgrammingCommand(
             historyEntry = history.createRecord(OmnipodCommandType.CONFIGURE_ALERTS),
             command = omnipodManager.programAlerts(alerts).ignoreElements(),
+            post = requireAlertSettingsConfirmation()
         ).toPumpEnactResultImpl()
         if (ret.success && ret.enacted) {
             podStateManager.suspendAlertsEnabled = false
@@ -1347,18 +1356,33 @@ class OmnipodDashPumpPlugin(
         return executeProgrammingCommand(
             historyEntry = history.createRecord(OmnipodCommandType.CONFIGURE_ALERTS),
             command = omnipodManager.programAlerts(alerts).ignoreElements(),
-            post = podStateManager.updateExpirationAlertSettings(
-                expirationReminderEnabled,
-                expirationReminderHours,
-                expirationAlarmEnabled,
-                expirationAlarmHours
-            ).andThen(
-                podStateManager.updateLowReservoirAlertSettings(
-                    lowReservoirAlertEnabled,
-                    lowReservoirAlertUnits
+            post = requireAlertSettingsConfirmation().andThen(Completable.defer {
+                podStateManager.updateExpirationAlertSettings(
+                    expirationReminderEnabled,
+                    expirationReminderHours,
+                    expirationAlarmEnabled,
+                    expirationAlarmHours
+                ).andThen(
+                    podStateManager.updateLowReservoirAlertSettings(
+                        lowReservoirAlertEnabled,
+                        lowReservoirAlertUnits
+                    )
                 )
-            )
+            }).doOnComplete { alertSettingsRetries.set(0) }
         ).toPumpEnactResultImpl()
+    }
+
+    private fun requireAlertSettingsConfirmation(): Completable = Completable.defer {
+        if (podStateManager.activeCommand == null) Completable.complete()
+        else Completable.error(IllegalStateException(rh.gs(R.string.alert_settings_not_confirmed)))
+    }
+
+    private fun retryAlertSettings() {
+        val retries = alertSettingsRetries.getAndUpdate { if (it < MAX_ALERT_SETTINGS_RETRIES) it + 1 else it }
+        if (retries >= MAX_ALERT_SETTINGS_RETRIES) return
+
+        // Enqueue before this status command ends without waiting for the queue to execute it.
+        pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.customCommand(CommandUpdateAlertConfiguration()) }
     }
 
     private fun playTestBeep(): PumpEnactResult {
@@ -1453,11 +1477,13 @@ class OmnipodDashPumpPlugin(
     }
 
     @VisibleForTesting
-    internal suspend fun handleCommandConfirmation(confirmation: CommandConfirmed) {
+    internal suspend fun handleCommandConfirmation(confirmation: CommandConfirmed, settledByStatus: Boolean = false) {
         val command = confirmation.command
         val historyEntry = history.getById(command.historyId)
         aapsLogger.debug(LTag.PUMPCOMM, "handling command confirmation: $confirmation ${historyEntry.commandType}")
         when (historyEntry.commandType) {
+            OmnipodCommandType.CONFIGURE_ALERTS -> if (settledByStatus) retryAlertSettings()
+
             OmnipodCommandType.CANCEL_TEMPORARY_BASAL -> {
                 if (confirmation.success) {
                     val ret = pumpSync.syncStopTemporaryBasalWithPumpId(

@@ -21,6 +21,7 @@ import app.aaps.pump.omnipod.common.history.data.HistoryRecord
 import app.aaps.pump.omnipod.common.history.data.InitialResult
 import app.aaps.pump.omnipod.common.queue.command.CommandDeliverBasalCorrection
 import app.aaps.pump.omnipod.common.queue.command.CommandPlayTestBeep
+import app.aaps.pump.omnipod.common.queue.command.CommandUpdateAlertConfiguration
 import app.aaps.pump.omnipod.dash.driver.OmnipodDashManager
 import app.aaps.pump.omnipod.dash.history.DashHistory
 import app.aaps.shared.tests.TestBaseWithProfile
@@ -38,8 +39,10 @@ import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.time.ZonedDateTime
 
 class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
 
@@ -115,6 +118,73 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
                 }
             }
         whenever(history.getById(any())).thenAnswer { records.getValue(it.getArgument(0)) }
+    }
+
+    @Test
+    fun `a confirmed alert settings write records the settings without a retry`() = runBlocking<Unit> {
+        stubAlertSettingsWrite()
+
+        val result = plugin.executeCustomCommand(CommandUpdateAlertConfiguration())
+
+        assertThat(result.success).isTrue()
+        assertThat(result.enacted).isTrue()
+        verify(state).updateExpirationAlertSettings(any(), any(), any(), any())
+        verify(state).updateLowReservoirAlertSettings(any(), any())
+        verify(queue, never()).customCommand(any<CommandUpdateAlertConfiguration>())
+    }
+
+    @Test
+    fun `a lost alert settings reply stays pending until a status read queues a retry`() = runBlocking<Unit> {
+        stubAlertSettingsWrite()
+
+        loseAlertSettingsReply()
+        verify(queue, never()).customCommand(any<CommandUpdateAlertConfiguration>())
+        settleAlertSettingsByStatus()
+
+        assertThat(active).isNull()
+        verify(state, never()).updateExpirationAlertSettings(any(), any(), any(), any())
+        verify(state, never()).updateLowReservoirAlertSettings(any(), any())
+        verify(queue).customCommand(any<CommandUpdateAlertConfiguration>())
+    }
+
+    @Test
+    fun `alert settings retries stop after three and a confirmed write resets the limit`() = runBlocking<Unit> {
+        stubAlertSettingsWrite()
+        repeat(4) {
+            loseAlertSettingsReply()
+            settleAlertSettingsByStatus()
+        }
+        verify(queue, times(3)).customCommand(any<CommandUpdateAlertConfiguration>())
+
+        assertThat(plugin.executeCustomCommand(CommandUpdateAlertConfiguration()).success).isTrue()
+        loseAlertSettingsReply()
+        settleAlertSettingsByStatus()
+
+        verify(queue, times(4)).customCommand(any<CommandUpdateAlertConfiguration>())
+    }
+
+    private fun stubAlertSettingsWrite() {
+        whenever(state.expiry).thenReturn(ZonedDateTime.now().plusHours(48))
+        whenever(rh.gs(R.string.alert_settings_not_confirmed)).thenReturn("The Pod did not confirm the alert settings.")
+        whenever(state.updateExpirationAlertSettings(any(), any(), any(), any())).thenReturn(Completable.complete())
+        whenever(state.updateLowReservoirAlertSettings(any(), any())).thenReturn(Completable.complete())
+        whenever(manager.programAlerts(any())).thenReturn(Observable.defer<PodEvent> {
+            if (podAnswers) podAnswer() else Observable.error(IllegalStateException("Lost alert settings reply"))
+        })
+    }
+
+    private fun loseAlertSettingsReply() {
+        podAnswers = false
+        val result = plugin.executeCustomCommand(CommandUpdateAlertConfiguration())
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isFalse()
+        assertThat(result.comment).isEqualTo("The Pod did not confirm the alert settings.")
+        assertThat(active).isNotNull()
+    }
+
+    private suspend fun settleAlertSettingsByStatus() {
+        podAnswers = true
+        plugin.getPumpStatus("KeepAlive")
     }
 
     @Test
