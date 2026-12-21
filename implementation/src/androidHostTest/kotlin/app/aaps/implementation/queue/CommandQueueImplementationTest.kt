@@ -62,6 +62,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -257,6 +259,33 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         assertThat(result?.success).isTrue()
         // And the queue is empty again afterwards - checked once the work is known to be over.
         assertThat(commandQueue.size()).isEqualTo(0)
+    }
+
+    @Test
+    fun `a failed command returns its result and the executor clears it`() = runTest {
+        testPumpPlugin.duringBolus = { throw IllegalStateException("Test pump could not complete the command") }
+        lateinit var executor: CommandExecutor
+        commandQueue = CommandQueueImplementation(
+            aapsLogger, rxBus, text, constraintChecker, profileFunction, activePlugin, config, dateUtil,
+            fabricPrivacy, notificationManager, persistenceLayer, decimalFormatter, { pumpEnactResultProvider() },
+            pumpSync, preferences, profileSwitchSilentGate, localAlertUtilsProvider, smsCommunicatorProvider,
+            { executor }, testScope, bolusProgressData, smbPause, { uiInteraction }, { alerts }
+        )
+        executor = CommandExecutor(
+            aapsLogger, fabricPrivacy, commandQueue, rxBus, activePlugin, text, preferences, config, bolusProgressData, TestCommandExecutionPlatform(), notificationManager
+        )
+
+        val result = withContext(Dispatchers.IO) {
+            withTimeout(8_000) {
+                val result = commandQueue.bolus(DetailedBolusInfo())
+                // The executor clears the command in finally, after completing the result.
+                while (commandQueue.performing() != null) delay(10)
+                result
+            }
+        }
+
+        assertThat(result.success).isFalse()
+        assertThat(commandQueue.performing()).isNull()
     }
 
     /**
