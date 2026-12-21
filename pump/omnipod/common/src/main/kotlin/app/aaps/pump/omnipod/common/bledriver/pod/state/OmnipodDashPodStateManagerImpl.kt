@@ -47,7 +47,8 @@ class OmnipodDashPodStateManagerImpl(
 
     private val gson = Gson()
 
-    private var _podState: PodState? = null
+    // The getter reads this reference before acquiring the lock.
+    @Volatile private var _podState: PodState? = null
 
     /** Internal (rather than private) to allow unit testing within this module.
      *  Lazily deserialized on first access to keep Gson reflection off the main thread
