@@ -245,7 +245,11 @@ class Eversense365Communicator {
             val latestAllowed = PacketTime.nowMillis() + futureToleranceMs
             val (valid, invalid) = records.partition { it.sensorId.isNotBlank() && it.datetime in 1..latestAllowed }
             for (record in invalid) {
-                link.aapsLogger.warn(LTag.BGSOURCE, "Skipping 365 DMS glucose log record ${record.recordNumber}: missing sensor ID or invalid timestamp")
+                link.aapsLogger.warn(
+                    LTag.BGSOURCE,
+                    "Skipping 365 DMS glucose log record ${record.recordNumber}: missing sensor ID or invalid timestamp " +
+                        "(sensor ID '${record.sensorId}', timestamp ${record.datetime} ms since epoch)"
+                )
             }
             val readings = valid.distinctBy { it.recordNumber }.sortedBy { it.recordNumber }.map {
                 EversenseCGMResult(it.valueInMgDl, it.datetime, it.trend, it.sensorId, it.rawResponseHex, it.recordNumber)
