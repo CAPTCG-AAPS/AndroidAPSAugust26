@@ -1358,8 +1358,6 @@ class O5PumpPlugin @Inject constructor(
                 sequenceNumber = podStateManager.msgSequenceNumber.toShort(),
                 tempBasalType = tbrType
             )
-            podStateManager.pendingDoseCommand = pending
-            armStatusChecker()
             val cmd = ProgramTempBasalCommand.Builder()
                 .setUniqueId(requirePodId())
                 .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
@@ -1368,11 +1366,35 @@ class O5PumpPlugin @Inject constructor(
                 .setRateInUnitsPerHour(podRate)
                 .setDurationInMinutes(durationInMinutes.toShort())
                 .build()
-            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
+            podStateManager.pendingDoseCommand = pending
+            armStatusChecker()
+            var mayHaveReachedPod = false
+            val receivedStartReply = try {
+                requireDefaultStatus(sendCommand(cmd, DefaultStatusResponse::class).doOnNext { event ->
+                    if (event.isCommandSent() || event is PodEvent.ResponseReceived) mayHaveReachedPod = true
+                }).blockingAwait()
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!mayHaveReachedPod) {
+                    podStateManager.pendingDoseCommand = null
+                    throw e
+                }
+                if (!readStatusForRecovery()) throw e
+                reconcilePendingDose()
+                if (podStateManager.pendingDoseCommand != null) throw e
+                if (podStateManager.deliveryStatus?.tempBasalActive() != true) {
+                    return pumpEnactResultProvider().success(false).enacted(false)
+                }
+                false
+            }
 
-            recordTempBasal(pending, podRate, durationInMinutes.toShort())
+            if (receivedStartReply) recordTempBasal(pending, podRate, durationInMinutes.toShort())
             if (needsBasalCorrection()) deliverBasalCorrection()
             pumpEnactResultProvider().success(true).enacted(true).isPercent(false).absolute(podRate).duration(durationInMinutes)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             aapsLogger.error(LTag.PUMP, "Error in O5 setTempBasalAbsolute", e)
             notifyUncertain(NotificationId.OMNIPOD_TBR_ALERTS, rh.gs(R.string.omnipod_5_error_setting_temp_basal_might_have_failed))

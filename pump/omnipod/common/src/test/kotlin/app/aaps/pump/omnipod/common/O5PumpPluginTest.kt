@@ -1002,7 +1002,7 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         var pending: O5PodStateManager.PendingDoseCommand? = null
         whenever(podStateManager.pendingDoseCommand).thenAnswer { pending }
         doAnswer { pending = it.getArgument(0); Unit }.whenever(podStateManager).pendingDoseCommand = anyOrNull()
-        stubStatusPoll(DeliveryStatus.BASAL_ACTIVE)
+        stubStatusPoll(DeliveryStatus.BASAL_ACTIVE, reply = false)
         whenever(podStateManager.msgSequenceNumber).thenReturn(4)
         whenever(pumpSync.expectedPumpState()).thenReturn(noRunningTempBasal())
         whenever(rh.gs(R.string.omnipod_5_error_setting_temp_basal_might_have_failed)).thenReturn("Temp basal uncertain")
@@ -1037,6 +1037,69 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         } else {
             verify(pumpSync, never()).syncTemporaryBasalWithPumpId(any(), any(), any(), any(), any(), any(), any(), any())
             verify(podStateManager, never()).activeTempBasalRate = anyOrNull()
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource("TEMP_BASAL_ACTIVE, true", "BASAL_ACTIVE, true", "TEMP_BASAL_ACTIVE, false")
+    fun `a lost temp basal start reply checks status before returning`(status: DeliveryStatus, replies: Boolean) = runBlocking<Unit> {
+        var pending: O5PodStateManager.PendingDoseCommand? = null
+        var startedAt: Long? = null
+        whenever(podStateManager.pendingDoseCommand).thenAnswer { pending }
+        doAnswer {
+            pending = it.getArgument(0)
+            pending?.let { dose -> startedAt = dose.startedAt }
+            Unit
+        }.whenever(podStateManager).pendingDoseCommand = anyOrNull()
+        whenever(podStateManager.podId).thenReturn(12345L)
+        whenever(podStateManager.msgSequenceNumber).thenReturn(4)
+        whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.BASAL_ACTIVE)
+        whenever(bleManager.connect()).thenReturn(Observable.empty())
+        whenever(rh.gs(R.string.omnipod_5_error_setting_temp_basal_might_have_failed)).thenReturn("Temp basal uncertain")
+        whenever(bleManager.sendCommand(any(), eq(DefaultStatusResponse::class))).thenAnswer {
+            when (val command = it.getArgument<Command>(0)) {
+                is ProgramTempBasalCommand -> Observable.just<PodEvent>(PodEvent.CommandSendNotConfirmed(command))
+                    .concatWith(Observable.error(MessageIOException("Lost temp basal reply")))
+                is GetStatusCommand -> Observable.defer {
+                    // Even if cached state says a temp basal is active, recovery requires a fresh reply.
+                    whenever(podStateManager.deliveryStatus).thenReturn(status)
+                    whenever(podStateManager.sequenceNumberOfLastProgrammingCommand).thenReturn(9)
+                    if (replies) Observable.just<PodEvent>(PodEvent.ResponseReceived(command, mock<DefaultStatusResponse>()))
+                    else Observable.empty()
+                }
+                else -> error("Unexpected command: $command")
+            }
+        }
+
+        val type = PumpSync.TemporaryBasalType.SUPERBOLUS
+        val result = plugin.setTempBasalAbsolute(0.38, 30, false, type)
+
+        inOrder(bleManager) {
+            verify(bleManager).sendCommand(argThat<Command> { this is ProgramTempBasalCommand }, eq(DefaultStatusResponse::class))
+            verify(bleManager).sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))
+        }
+        val confirmed = replies && status.tempBasalActive()
+        assertThat(result.success).isEqualTo(confirmed)
+        assertThat(result.enacted).isEqualTo(confirmed)
+        if (confirmed) {
+            val timestamp = requireNotNull(startedAt)
+            assertThat(result.absolute).isEqualTo(0.35)
+            assertThat(result.duration).isEqualTo(30)
+            verify(pumpSync).syncTemporaryBasalWithPumpId(
+                eq(timestamp), argThat { cU == 0.35 }, eq(1_800_000L), eq(true),
+                eq(type), eq(timestamp), eq(PumpType.OMNIPOD_5), eq("12345")
+            )
+            verify(podStateManager).activeTempBasalRate = 0.35
+        } else {
+            verify(pumpSync, never()).syncTemporaryBasalWithPumpId(any(), any(), any(), any(), any(), any(), any(), any())
+            verify(podStateManager, never()).activeTempBasalRate = anyOrNull()
+        }
+        if (replies) {
+            assertThat(pending).isNull()
+            verify(notificationManager, never()).post(NotificationId.OMNIPOD_TBR_ALERTS, "Temp basal uncertain", sound = AlarmSound.BOLUS_ERROR)
+        } else {
+            assertThat(pending?.type).isEqualTo(O5PodStateManager.PendingDoseType.TEMP_BASAL_START)
+            verify(notificationManager).post(NotificationId.OMNIPOD_TBR_ALERTS, "Temp basal uncertain", sound = AlarmSound.BOLUS_ERROR)
         }
     }
 
