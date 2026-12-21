@@ -267,6 +267,31 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
     }
 
     @Test
+    fun `a Dash command reply refreshes published pump values without another status read`() {
+        val reply = PodEvent.ResponseReceived(mock(), mock<DefaultStatusResponse>())
+        whenever(manager.playBeep(any())).thenReturn(Observable.defer<PodEvent> {
+            whenever(state.pulsesRemaining).thenReturn(904)
+            whenever(state.lastUpdatedSystem).thenReturn(12_345L)
+            whenever(state.lastBolus).thenReturn(
+                OmnipodDashPodStateManager.LastBolus(10_000L, 1.0, 0.0, true, 9L, BolusType.DEFAULT)
+            )
+            Observable.just(reply)
+        })
+        assertThat(plugin.reservoirLevel.value.cU).isEqualTo(0.0)
+        assertThat(plugin.lastBolusTime.value).isNull()
+        assertThat(plugin.lastDataTime.value).isEqualTo(0L)
+
+        val result = plugin.executeCustomCommand(CommandPlayTestBeep())
+
+        assertThat(result.success).isTrue()
+        assertThat(plugin.reservoirLevel.value.cU).isWithin(0.00001).of(45.2)
+        assertThat(plugin.lastBolusTime.value).isEqualTo(10_000L)
+        assertThat(plugin.lastBolusAmount.value?.cU).isEqualTo(1.0)
+        assertThat(plugin.lastDataTime.value).isEqualTo(12_345L)
+        verify(manager, never()).getStatus(any())
+    }
+
+    @Test
     fun `a test beep with a lost reply reports failure and remains pending`() {
         podAnswers = false
         whenever(rh.gs(R.string.test_beep_not_confirmed)).thenReturn("The Pod did not confirm the test beep.")

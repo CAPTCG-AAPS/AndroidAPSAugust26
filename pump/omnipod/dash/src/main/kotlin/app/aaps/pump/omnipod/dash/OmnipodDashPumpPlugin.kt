@@ -40,6 +40,7 @@ import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.AapsSchedulers
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.collectResilient
+import app.aaps.pump.omnipod.common.EventOmnipodDashPumpValuesChanged
 import app.aaps.core.interfaces.rx.events.EventProfileChangeRequested
 import app.aaps.core.interfaces.rx.events.EventRefreshOverview
 import app.aaps.core.interfaces.ui.UiInteraction
@@ -522,6 +523,9 @@ class OmnipodDashPumpPlugin(
         handler?.postDelayed(statusChecker, STATUS_CHECK_INTERVAL_MS)
         val newScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         scope = newScope
+        rxBus.toFlow(EventOmnipodDashPumpValuesChanged::class)
+            .collectResilient(newScope, aapsLogger, LTag.PUMP) { syncPumpFlows() }
+        syncPumpFlows()
         merge(
             preferences.observe(OmnipodBooleanPreferenceKey.ExpirationReminder).drop(1).map {},
             preferences.observe(OmnipodIntPreferenceKey.ExpirationReminderHours).drop(1).map {},
@@ -1442,6 +1446,8 @@ class OmnipodDashPumpPlugin(
     }
 
     private fun refreshOverview(): Completable = Completable.defer {
+        // Confirmation can create the last bolus record after the reply event is emitted.
+        syncPumpFlows()
         rxBus.send(EventRefreshOverview("Dash command", false))
         Completable.complete()
     }
