@@ -17,6 +17,7 @@ import app.aaps.pump.omnipod.common.history.data.BolusRecord
 import app.aaps.pump.omnipod.common.history.data.HistoryRecord
 import app.aaps.pump.omnipod.common.history.data.InitialResult
 import app.aaps.pump.omnipod.common.queue.command.CommandDeliverBasalCorrection
+import app.aaps.pump.omnipod.common.queue.command.CommandPlayTestBeep
 import app.aaps.pump.omnipod.dash.driver.OmnipodDashManager
 import app.aaps.pump.omnipod.dash.history.DashHistory
 import app.aaps.shared.tests.TestBaseWithProfile
@@ -110,6 +111,31 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
                 }
             }
         whenever(history.getById(any())).thenAnswer { records.getValue(it.getArgument(0)) }
+    }
+
+    @Test
+    fun `a test beep with a lost reply reports failure and remains pending`() {
+        podAnswers = false
+        whenever(rh.gs(R.string.test_beep_not_confirmed)).thenReturn("The Pod did not confirm the test beep.")
+        whenever(manager.playBeep(any())).thenReturn(Observable.error(IllegalStateException("Lost beep reply")))
+
+        val result = plugin.executeCustomCommand(CommandPlayTestBeep())
+
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isFalse()
+        assertThat(result.comment).isEqualTo("The Pod did not confirm the test beep.")
+        assertThat(active?.historyId).isEqualTo(records.values.single().id)
+    }
+
+    @Test
+    fun `a confirmed test beep succeeds`() {
+        whenever(manager.playBeep(any())).thenReturn(podAnswer())
+
+        val result = plugin.executeCustomCommand(CommandPlayTestBeep())
+
+        assertThat(result.success).isTrue()
+        assertThat(result.enacted).isTrue()
+        assertThat(active).isNull()
     }
 
     @Test

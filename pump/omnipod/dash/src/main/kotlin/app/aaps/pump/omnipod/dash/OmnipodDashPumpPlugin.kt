@@ -1339,7 +1339,14 @@ class OmnipodDashPumpPlugin(
     private fun playTestBeep(): PumpEnactResult {
         return executeProgrammingCommand(
             historyEntry = history.createRecord(OmnipodCommandType.PLAY_TEST_BEEP),
-            command = omnipodManager.playBeep(BeepType.LONG_SINGLE_BEEP).ignoreElements()
+            command = omnipodManager.playBeep(BeepType.LONG_SINGLE_BEEP).ignoreElements(),
+            post = Completable.defer {
+                if (podStateManager.activeCommand != null) {
+                    Completable.error(IllegalStateException(rh.gs(R.string.test_beep_not_confirmed)))
+                } else {
+                    Completable.complete()
+                }
+            }
         ).toPumpEnactResultImpl()
     }
 
