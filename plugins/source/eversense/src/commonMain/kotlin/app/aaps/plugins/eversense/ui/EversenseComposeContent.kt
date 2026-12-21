@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -31,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -251,9 +251,7 @@ internal fun EversenseStatusContent(
                     imageVector = IcPluginEversense,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth(PICTURE_WIDTH)
-                        .aspectRatio(1f)
+                    modifier = Modifier.size(128.dp).testTag(STATUS_IMAGE_TAG)
                 )
             }
         }
@@ -324,7 +322,6 @@ private class EversenseActionRow(
 /** The test tag of a row's icon, followed by the row's label */
 internal const val ROW_ICON_TAG = "eversense_row_icon:"
 
-/** The part of the width the picture takes */
-private const val PICTURE_WIDTH = 0.4f
+internal const val STATUS_IMAGE_TAG = "eversense_status_image"
 
 private const val STATUS_VALUE_MAX_WIDTH_FRACTION = 0.55f

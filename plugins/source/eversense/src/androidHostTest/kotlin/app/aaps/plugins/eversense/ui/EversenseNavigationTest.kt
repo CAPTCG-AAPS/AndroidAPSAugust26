@@ -1,7 +1,13 @@
 package app.aaps.plugins.eversense.ui
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertHasNoClickAction
@@ -11,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import app.aaps.core.interfaces.resources.TextRefIdRegistry
 import app.aaps.core.interfaces.source.CgmAttention
 import app.aaps.core.keys.StringKey
@@ -66,36 +73,50 @@ class EversenseNavigationTest {
         onCalibrate: () -> Unit = {},
         onAccount: (() -> Unit)? = null,
         onAlarms: (() -> Unit)? = null,
-        username: String? = null
+        username: String? = null,
+        containerModifier: @Composable () -> Modifier = { Modifier }
     ) {
         whenever(preferences.observe(StringKey.GeneralDarkMode)).thenReturn(mode)
         compose.setContent {
             CompositionLocalProvider(LocalPreferences provides preferences) {
                 AapsTheme {
-                    EversenseStatusContent(
-                        state = EversenseStatusViewModel.UiState(
-                            banner = StatusBanner("Banner example"),
-                            rows = if (attention == CgmAttention.NOT_PAIRED) emptyList() else listOf(PumpInfoRow("Label example", "Value example")),
-                            attention = attention,
-                            transmitter = "T123456".takeUnless { attention == CgmAttention.NOT_PAIRED },
-                            connected = connected,
-                            username = username,
-                            transmitterAlarmSummary = "Low 70 · High 250"
-                        ),
-                        onPair = onPair,
-                        onUnpair = onUnpair,
-                        onSync = {},
-                        onCalibrate = onCalibrate,
-                        onPlacement = {},
-                        onAccount = onAccount,
-                        onEditAlarms = onAlarms
-                    )
+                    Box(containerModifier()) {
+                        EversenseStatusContent(
+                            state = EversenseStatusViewModel.UiState(
+                                banner = StatusBanner("Banner example"),
+                                rows = if (attention == CgmAttention.NOT_PAIRED) emptyList() else listOf(PumpInfoRow("Label example", "Value example")),
+                                attention = attention,
+                                transmitter = "T123456".takeUnless { attention == CgmAttention.NOT_PAIRED },
+                                connected = connected,
+                                username = username,
+                                transmitterAlarmSummary = "Low 70 · High 250"
+                            ),
+                            onPair = onPair,
+                            onUnpair = onUnpair,
+                            onSync = {},
+                            onCalibrate = onCalibrate,
+                            onPlacement = {},
+                            onAccount = onAccount,
+                            onEditAlarms = onAlarms
+                        )
+                    }
                 }
             }
         }
     }
 
     private fun text(id: Int, vararg args: Any) = context.getString(id, *args)
+
+    @Config(qualifiers = "en-rUS-w900dp-h840dp-xhdpi")
+    @Test fun statusImageKeepsItsHeightAtDifferentScreenWidths() {
+        val width = mutableStateOf(360.dp)
+        show(containerModifier = { Modifier.width(width.value) })
+        val image = compose.onNodeWithTag(STATUS_IMAGE_TAG, useUnmergedTree = true)
+
+        image.assertHeightIsEqualTo(128.dp)
+        compose.runOnIdle { width.value = 800.dp }
+        image.assertHeightIsEqualTo(128.dp)
+    }
 
     /** The pumps' layout: the banner, the label and value rows, and the buttons. */
     @Test fun statusShowsWhatTheTransmitterReports() {
