@@ -500,11 +500,16 @@ class OmnipodDashPodStateManagerImpl(
 
     @Synchronized
     override fun createLastBolus(requestedUnits: Double, historyId: Long, bolusType: BolusType) {
+        // A late confirmation can be the first reply after part of the bolus was delivered.
+        val unitsRemaining = podState.bolusPulsesRemaining
+            ?.let { Round.roundTo(it * PodConstants.POD_PULSE_BOLUS_UNITS, PodConstants.POD_PULSE_BOLUS_UNITS) }
+            ?.takeIf { it in 0.0..requestedUnits }
+            ?: requestedUnits
         podState.lastBolus = OmnipodDashPodStateManager.LastBolus(
             startTime = System.currentTimeMillis(),
             requestedUnits = requestedUnits,
-            bolusUnitsRemaining = requestedUnits,
-            deliveryComplete = false, // cancelled, delivered 100% or pod failure
+            bolusUnitsRemaining = unitsRemaining,
+            deliveryComplete = unitsRemaining == 0.0,
             historyId = historyId,
             bolusType = bolusType
         )
@@ -854,6 +859,7 @@ class OmnipodDashPodStateManagerImpl(
 
         podState.lastUpdatedSystem = now
         podState.lastStatusResponseReceived = nowRealtime
+        podState.bolusPulsesRemaining = bolusPulsesRemaining
         updateLastBolusFromResponse(bolusPulsesRemaining)
     }
 
@@ -1055,6 +1061,7 @@ class OmnipodDashPodStateManagerImpl(
 
         var pulsesDelivered: Short? = null,
         var pulsesRemaining: Short? = null,
+        var bolusPulsesRemaining: Short? = null,
         var podStatus: PodStatus? = null,
         var deliveryStatus: DeliveryStatus? = null,
         var minutesSinceActivation: Short? = null,

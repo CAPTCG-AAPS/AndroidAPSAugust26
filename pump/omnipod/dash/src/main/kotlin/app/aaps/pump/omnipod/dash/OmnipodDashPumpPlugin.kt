@@ -570,6 +570,7 @@ class OmnipodDashPumpPlugin(
             aapsLogger.info(LTag.PUMP, "Delivering basal correction")
 
             val bolusType = BolusType.BASAL_CORRECTION
+            var bolusHistoryId: Long? = null
             return executeProgrammingCommand(
                 historyEntry = history.createRecord(
                     commandType = OmnipodCommandType.SET_BOLUS,
@@ -579,6 +580,7 @@ class OmnipodDashPumpPlugin(
                     )
                 ),
                 activeCommandEntry = { historyId ->
+                    bolusHistoryId = historyId
                     podStateManager.createActiveCommand(
                         historyId,
                         requestedBolus = requestedInsulinAmount
@@ -590,7 +592,7 @@ class OmnipodDashPumpPlugin(
                     completionBeeps = false
                 ).filter { podEvent -> podEvent.isCommandSent() }
                     .ignoreElements(),
-                post = waitForBolusDeliveryToComplete(requestedInsulinAmount, bolusType)
+                post = waitForBolusDeliveryToComplete(requestedInsulinAmount, bolusType) { bolusHistoryId }
                     .doOnSuccess { delivered ->
                         aapsLogger.info(LTag.PUMP, "Basal correction delivered: $delivered U")
                     }
@@ -712,6 +714,7 @@ class OmnipodDashPumpPlugin(
             var deliveredBolusAmount = 0.0
 
             val bolusType = BolusType.fromBolusInfoBolusType(detailedBolusInfo.bolusType)
+            var bolusHistoryId: Long? = null
             val beepsConfigurationKey = if (bolusType == BolusType.SMB)
                 OmnipodBooleanPreferenceKey.SmbBeepsEnabled
             else
@@ -731,6 +734,7 @@ class OmnipodDashPumpPlugin(
                     )
                 ),
                 activeCommandEntry = { historyId ->
+                    bolusHistoryId = historyId
                     podStateManager.createActiveCommand(
                         historyId,
                         requestedBolus = requestedBolusAmount
@@ -742,7 +746,7 @@ class OmnipodDashPumpPlugin(
                     bolusBeeps
                 ).filter { podEvent -> podEvent.isCommandSent() }
                     .concatMapCompletable { rxCompletable(Dispatchers.IO) { pumpSyncBolusStart(requestedBolusAmount, detailedBolusInfo.bolusType) } },
-                post = waitForBolusDeliveryToComplete(requestedBolusAmount, bolusType)
+                post = waitForBolusDeliveryToComplete(requestedBolusAmount, bolusType) { bolusHistoryId }
                     .map {
                         deliveredBolusAmount = it
                         aapsLogger.info(LTag.PUMP, "deliverTreatment: deliveredBolusAmount=$deliveredBolusAmount")
@@ -799,7 +803,8 @@ class OmnipodDashPumpPlugin(
 
     private fun waitForBolusDeliveryToComplete(
         requestedBolusAmount: Double,
-        bolusType: BolusType
+        bolusType: BolusType,
+        bolusHistoryId: () -> Long?
     ): Single<Double> = Single.defer {
 
         if (bolusCanceled && podStateManager.activeCommand != null) {
@@ -860,10 +865,11 @@ class OmnipodDashPumpPlugin(
                 return@forEach
             }
             val bolusDeliveringActive = podStateManager.deliveryStatus?.bolusDeliveringActive() == true
+            val bolus = podStateManager.lastBolus?.takeIf { it.historyId == bolusHistoryId() }
 
             if (bolusDeliveringActive) {
+                val remainingUnits = bolus?.bolusUnitsRemaining ?: return@forEach
                 // delivery not complete yet
-                val remainingUnits = podStateManager.lastBolus!!.bolusUnitsRemaining
                 bolusProgressData.updateProgress(delivered = PumpInsulin(requestedBolusAmount - remainingUnits))
 
                 val sleepMillis = if (bolusCanceled)
@@ -872,8 +878,10 @@ class OmnipodDashPumpPlugin(
                     estimateBolusDeliverySeconds(remainingUnits) * 1000L
                 Thread.sleep(sleepMillis)
             } else {
-                // delivery is complete. If pod is Kaput, we are handling this in getPodStatus
-                return@defer Single.just(podStateManager.lastBolus!!.deliveredUnits()!!)
+                bolus?.deliveredUnits()?.let { return@defer Single.just(it) }
+                if (bolus == null && podStateManager.activeCommand == null) {
+                    return@defer Single.error(CommandNotTakenException(rh.gs(R.string.command_not_taken)))
+                }
             }
         }
         Single.just(requestedBolusAmount) // will be updated later!

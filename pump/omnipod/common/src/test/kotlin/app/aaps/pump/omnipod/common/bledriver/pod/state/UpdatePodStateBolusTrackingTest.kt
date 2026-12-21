@@ -122,12 +122,50 @@ class UpdatePodStateBolusTrackingTest : TestBase() {
         // correction delivered; flag cleared
         sut.basalCorrectionInProgress = false
 
-        // Now a new bolus starts
+        // The new bolus reply reports both pulses still remaining.
+        statusUpdate(totalPulsesDelivered = 101, bolusPulsesRemaining = 2)
         sut.createLastBolus(requestedUnits = 0.10, historyId = 2L, bolusType = BolusType.DEFAULT)
         statusUpdate(totalPulsesDelivered = 103, bolusPulsesRemaining = 0)
 
         // 2 new pulses from the second bolus should be attributed
         assertThat(sut.podState.bolusPulsesDelivered).isEqualTo(62)
+    }
+
+    @Test fun `a late bolus confirmation accounts for partial delivery from the first reply`() {
+        statusUpdate(totalPulsesDelivered = 110, bolusPulsesRemaining = 30)
+
+        sut.createLastBolus(requestedUnits = 2.0, historyId = 1L, bolusType = BolusType.DEFAULT)
+
+        val bolus = requireNotNull(sut.lastBolus)
+        assertThat(bolus.bolusUnitsRemaining).isEqualTo(1.5)
+        assertThat(bolus.markComplete()).isEqualTo(0.5)
+    }
+
+    @Test fun `a missing remaining pulse count leaves the new record incomplete`() {
+        sut.createLastBolus(requestedUnits = 2.0, historyId = 1L, bolusType = BolusType.DEFAULT)
+
+        val bolus = requireNotNull(sut.lastBolus)
+        assertThat(bolus.bolusUnitsRemaining).isEqualTo(2.0)
+        assertThat(bolus.deliveredUnits()).isNull()
+    }
+
+    @Test fun `out of range remaining pulse counts leave the new record incomplete`() {
+        for (remaining in listOf(-1, 60)) {
+            statusUpdate(totalPulsesDelivered = 100, bolusPulsesRemaining = remaining)
+            sut.createLastBolus(requestedUnits = 2.0, historyId = 1L, bolusType = BolusType.DEFAULT)
+
+            val bolus = requireNotNull(sut.lastBolus)
+            assertThat(bolus.bolusUnitsRemaining).isEqualTo(2.0)
+            assertThat(bolus.deliveredUnits()).isNull()
+        }
+    }
+
+    @Test fun `a late confirmation with no pulses remaining records full delivery`() {
+        statusUpdate(totalPulsesDelivered = 140, bolusPulsesRemaining = 0)
+
+        sut.createLastBolus(requestedUnits = 2.0, historyId = 1L, bolusType = BolusType.DEFAULT)
+
+        assertThat(sut.lastBolus?.deliveredUnits()).isEqualTo(2.0)
     }
 
     // ---- counter seeding and accumulation ----------------------------------------------------
