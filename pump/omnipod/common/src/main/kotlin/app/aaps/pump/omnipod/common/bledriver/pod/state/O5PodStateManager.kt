@@ -164,7 +164,7 @@ interface O5PodStateManager {
      */
     var pendingDoseCommand: PendingDoseCommand?
 
-    enum class PendingDoseType { BOLUS, TEMP_BASAL_START, TEMP_BASAL_CANCEL, BASAL_PROGRAM }
+    enum class PendingDoseType { BOLUS, TEMP_BASAL_START, TEMP_BASAL_CANCEL, BASAL_PROGRAM, SUSPEND }
 
     data class PendingDoseCommand(
         val type: PendingDoseType,

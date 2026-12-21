@@ -29,6 +29,7 @@ import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBeepsCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBolusCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramTempBasalCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.StopDeliveryCommand
+import app.aaps.pump.omnipod.common.bledriver.pod.command.SuspendDeliveryCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.response.DefaultStatusResponse
 import app.aaps.pump.omnipod.common.bledriver.pod.command.base.Command
 import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
@@ -387,7 +388,10 @@ class O5PumpPluginTest : TestBaseWithProfile() {
     @Test
     fun `executeCustomCommand suspends delivery for CommandSuspendDelivery`() {
         whenever(podStateManager.podId).thenReturn(12345L)
-        whenever(bleManager.sendCommand(any(), any())).thenReturn(Observable.empty())
+        whenever(podStateManager.deliveryStatus).thenReturn(DeliveryStatus.SUSPENDED)
+        whenever(bleManager.sendCommand(any(), any())).thenAnswer {
+            Observable.just<PodEvent>(PodEvent.ResponseReceived(it.getArgument<Command>(0), mock<DefaultStatusResponse>()))
+        }
         // Suspending now also records a zero temporary basal, which reads the expected state.
         runBlocking {
             whenever(pumpSync.expectedPumpState()).thenReturn(
@@ -401,6 +405,52 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         assertThat(result.enacted).isTrue()
         verify(bleManager).sendCommand(any(), any())
         verify(podStateManager).deliverySuspended = true
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DeliveryStatus::class, names = ["SUSPENDED", "BASAL_ACTIVE"])
+    fun `a later status reply settles a lost suspend reply`(reported: DeliveryStatus) = runBlocking<Unit> {
+        val state = InMemoryO5PodStateManager().apply {
+            podId = 12345L
+            ltk = byteArrayOf(1)
+            activationProgress = ActivationProgress.COMPLETED
+            suspendAlertsEnabled = false
+        }
+        val driver = createPlugin(state)
+        val status = mock<DefaultStatusResponse>()
+        whenever(status.deliveryStatus).thenReturn(reported)
+        whenever(bleManager.connect()).thenReturn(Observable.empty())
+        whenever(bleManager.sendCommand(argThat<Command> { this is SuspendDeliveryCommand }, eq(DefaultStatusResponse::class)))
+            .thenReturn(Observable.error(IllegalStateException("Lost suspend reply")))
+        whenever(bleManager.sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))).thenAnswer {
+            val command = it.getArgument<Command>(0)
+            Observable.defer {
+                state.updateFromDefaultStatusResponse(status)
+                Observable.just<PodEvent>(PodEvent.ResponseReceived(command, status))
+            }
+        }
+        val suspended = reported == DeliveryStatus.SUSPENDED
+        whenever(pumpSync.expectedPumpState()).thenReturn(
+            noRunningTempBasal(),
+            if (suspended) zeroTempBasalAlreadyRunning() else noRunningTempBasal()
+        )
+
+        val result = driver.executeCustomCommand(CommandSuspendDelivery())
+
+        assertThat(result.success).isFalse()
+        assertThat(state.deliverySuspended).isFalse()
+        val pending = requireNotNull(state.pendingDoseCommand)
+        assertThat(pending.type).isEqualTo(O5PodStateManager.PendingDoseType.SUSPEND)
+
+        driver.getPumpStatus("test")
+
+        assertThat(state.pendingDoseCommand).isNull()
+        assertThat(state.deliverySuspended).isEqualTo(suspended)
+        assertThat(state.suspendAlertsEnabled).isEqualTo(suspended)
+        verify(pumpSync, times(if (suspended) 1 else 0)).syncTemporaryBasalWithPumpId(
+            eq(pending.startedAt), any(), any(), eq(true),
+            eq(PumpSync.TemporaryBasalType.PUMP_SUSPEND), eq(pending.startedAt), eq(PumpType.OMNIPOD_5), eq("12345")
+        )
     }
 
     @Test

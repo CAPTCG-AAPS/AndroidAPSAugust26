@@ -473,7 +473,7 @@ class O5PumpPlugin @Inject constructor(
      *
      * Internal (rather than private) to allow unit testing within this module.
      */
-    internal suspend fun syncStoppedDelivery(endSuspensionRecord: Boolean = true) {
+    internal suspend fun syncStoppedDelivery(endSuspensionRecord: Boolean = true, stoppedAt: Long = System.currentTimeMillis()) {
         val delivering = podStateManager.activationProgress == ActivationProgress.COMPLETED &&
             !podStateManager.isPodKaput &&
             !podStateManager.deliverySuspended
@@ -504,13 +504,13 @@ class O5PumpPlugin @Inject constructor(
         if (runningTempBasal != null && runningTempBasal.rate == 0.0) return
         aapsLogger.info(LTag.PUMP, "O5 pod is not delivering - recording a zero temporary basal")
         pumpSync.syncTemporaryBasalWithPumpId(
-            timestamp = System.currentTimeMillis(),
+            timestamp = stoppedAt,
             rate = PumpRate(0.0),
             duration = T.mins(PodConstants.MAX_POD_LIFETIME.toMinutes()).msecs(),
             isAbsolute = true,
             type = PumpSync.TemporaryBasalType.PUMP_SUSPEND,
             // Not read back anywhere - it only has to be unique.
-            pumpId = System.currentTimeMillis(),
+            pumpId = stoppedAt,
             pumpType = PumpType.OMNIPOD_5,
             pumpSerial = serialNumber()
         )
@@ -701,10 +701,18 @@ class O5PumpPlugin @Inject constructor(
      */
     internal suspend fun reconcilePendingDose() {
         val pending = podStateManager.pendingDoseCommand ?: return
+        val deliveryStatus = podStateManager.deliveryStatus
+        if (pending.type == O5PodStateManager.PendingDoseType.SUSPEND) {
+            when {
+                deliveryStatus?.suspended() == true -> confirmSuspension(pending)
+                deliveryStatus?.basalActive() == true || deliveryStatus?.tempBasalActive() == true ->
+                    podStateManager.pendingDoseCommand = null
+            }
+            return
+        }
 
         val podSequence = podStateManager.sequenceNumberOfLastProgrammingCommand
         val sentSequence = pending.sequenceNumber
-        val deliveryStatus = podStateManager.deliveryStatus
         if (pending.matchesBolusStop(podSequence) && deliveryStatus?.bolusDeliveringActive() != true) {
             if (deliveryStatus == null || (!deliveryStatus.basalActive() && !deliveryStatus.tempBasalActive() && !deliveryStatus.suspended())) return
             val requested = pending.requestedUnits ?: return
@@ -785,6 +793,8 @@ class O5PumpPlugin @Inject constructor(
                 if (podStateManager.deliveryStatus?.basalActive() == true) {
                     podStateManager.pendingDoseCommand = null
                 }
+
+            O5PodStateManager.PendingDoseType.SUSPEND -> Unit // Settled above using delivery status.
         }
     }
 
@@ -807,9 +817,13 @@ class O5PumpPlugin @Inject constructor(
      * never sets a pending marker of its own.
      */
     private suspend fun pendingDoseResolved(): Boolean {
-        if (podStateManager.pendingDoseCommand == null) return true
+        val pending = podStateManager.pendingDoseCommand ?: return true
         return try {
-            fetchStatus().blockingAwait()
+            if (pending.type == O5PodStateManager.PendingDoseType.SUSPEND) {
+                readDefaultStatus(requireResponse = true).blockingAwait()
+            } else {
+                fetchStatus().blockingAwait()
+            }
             reconcilePendingDose()
             val resolved = podStateManager.pendingDoseCommand == null
             if (!resolved) {
@@ -871,6 +885,7 @@ class O5PumpPlugin @Inject constructor(
             O5PodStateManager.PendingDoseType.TEMP_BASAL_START  -> status.tempBasalActive()
             O5PodStateManager.PendingDoseType.TEMP_BASAL_CANCEL -> !status.tempBasalActive()
             O5PodStateManager.PendingDoseType.BASAL_PROGRAM     -> status.basalActive()
+            O5PodStateManager.PendingDoseType.SUSPEND           -> status.suspended()
         }
     }
 
@@ -905,20 +920,7 @@ class O5PumpPlugin @Inject constructor(
                 // Suspending to write the new basal makes the pod beep at once unless we silence
                 // it. Gate that beep on the basal-beep setting, the same way Dash does -
                 // otherwise every profile change beeps even with beeps turned off.
-                avoidSequenceClash()
-                val cmd = SuspendDeliveryCommand.Builder()
-                    .setUniqueId(requirePodId())
-                    .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
-                    .setNonce(FIXED_NONCE)
-                    .setBeepType(if (basalBeeps) BeepType.LONG_SINGLE_BEEP else BeepType.SILENT)
-                    .build()
-                sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
-                podStateManager.deliverySuspended = true
-                // This suspend arms the pod's SUSPEND_ENDED alert (see SuspendDeliveryCommand),
-                // so record it - disableSuspendAlerts() below relies on this to silence it again,
-                // the same way the manual suspendDelivery() path does. Without this the pod keeps
-                // beeping "insulin delivery is suspended" after every profile change.
-                podStateManager.suspendAlertsEnabled = true
+                sendSuspendDelivery(if (basalBeeps) BeepType.LONG_SINGLE_BEEP else BeepType.SILENT)
             }
 
             avoidSequenceClash()
@@ -1551,29 +1553,43 @@ class O5PumpPlugin @Inject constructor(
             }
         } ?: pumpEnactResultProvider().success(false).enacted(false).comment(rh.gs(R.string.omnipod_5_error_no_active_alerts))
 
-    private suspend fun suspendDelivery(): PumpEnactResult {
-        val result = try {
-            avoidSequenceClash()
-            val cmd = SuspendDeliveryCommand.Builder()
-                .setUniqueId(requirePodId())
-                .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
-                .setNonce(FIXED_NONCE)
-                .build()
-            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
-            podStateManager.deliverySuspended = true
-            // Suspending delivery arms the pod's own SUSPEND_ENDED alert (fires once delivery
-            // resumes) - track that so disableSuspendAlerts() knows there's something to silence.
-            podStateManager.suspendAlertsEnabled = true
+    private suspend fun suspendDelivery(): PumpEnactResult =
+        try {
+            sendSuspendDelivery()
             pumpEnactResultProvider().success(true).enacted(true)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             aapsLogger.error(LTag.PUMP, "Error suspending O5 delivery", e)
             pumpEnactResultProvider().success(false).enacted(false)
         }
-        // Tell AAPS right away rather than waiting for the next status poll. Outside the try so
-        // that a problem recording the zero basal cannot report a good suspend as a failure -
-        // and it runs after a failed suspend too, where the pod may be suspended anyway.
-        syncStoppedDelivery()
-        return result
+
+    private suspend fun sendSuspendDelivery(beepType: BeepType? = null) {
+        avoidSequenceClash()
+        val sequence = podStateManager.msgSequenceNumber.toShort()
+        val command = SuspendDeliveryCommand.Builder()
+            .setUniqueId(requirePodId())
+            .setSequenceNumber(sequence)
+            .setNonce(FIXED_NONCE)
+            .apply { beepType?.let { setBeepType(it) } }
+            .build()
+        val pending = O5PodStateManager.PendingDoseCommand(
+            type = O5PodStateManager.PendingDoseType.SUSPEND,
+            startedAt = System.currentTimeMillis(),
+            sequenceNumber = sequence
+        )
+        podStateManager.pendingDoseCommand = pending
+        armStatusChecker()
+        requireDefaultStatus(sendCommand(command, DefaultStatusResponse::class)).blockingAwait()
+        check(podStateManager.deliveryStatus?.suspended() == true) { "Omnipod 5 did not confirm suspension" }
+        confirmSuspension(pending)
+    }
+
+    private suspend fun confirmSuspension(pending: O5PodStateManager.PendingDoseCommand) {
+        podStateManager.deliverySuspended = true
+        podStateManager.suspendAlertsEnabled = true
+        syncStoppedDelivery(stoppedAt = pending.startedAt)
+        podStateManager.pendingDoseCommand = null
     }
 
     private fun playTestBeep(): PumpEnactResult =
