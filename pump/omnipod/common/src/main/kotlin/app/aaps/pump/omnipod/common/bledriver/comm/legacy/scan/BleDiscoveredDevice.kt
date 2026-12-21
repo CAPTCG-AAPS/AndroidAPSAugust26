@@ -53,10 +53,7 @@ class BleDiscoveredDevice(
 
     private fun parseLotNo(): Long {
         val serviceUUIDs = scanRecord.serviceUuids
-        val lotSeq = extractUUID16(serviceUUIDs[5]) +
-            extractUUID16(serviceUUIDs[6]) +
-            extractUUID16(serviceUUIDs[7])
-        return lotSeq.substring(0, 10).toLong(16)
+        return (extractUUID16(serviceUUIDs[5]) + extractUUID16(serviceUUIDs[6])).toLong(16)
     }
 
     private fun parseSeqNo(): Int {
