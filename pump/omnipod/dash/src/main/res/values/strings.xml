@@ -41,4 +41,5 @@
     <string name="unconfirmed_resumedelivery_command_please_refresh_pod_status">Unconfirmed resumeDelivery command. Please refresh pod status</string>
     <string name="cancelling_temp_basal_might_have_failed">Cancelling temp basal might have failed. If a temp basal was previously running, it might have been cancelled. Please manually refresh the Pod status on the pump screen.</string>
 
+    <string name="command_not_taken">The Pod did not take the command.</string>
 </resources>

@@ -32,6 +32,8 @@ import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
@@ -44,6 +46,7 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
     private lateinit var plugin: OmnipodDashPumpPlugin
     private var active: OmnipodDashPodStateManager.ActiveCommand? = null
     private var podAnswers = true
+    private var podTakesCommand = true
     private val records = mutableMapOf<Long, HistoryRecord>()
     private var nextNumber: Short = 0
 
@@ -91,7 +94,7 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
             val command = active
             if (command == null || !podAnswers) Maybe.empty() else {
                 active = null
-                Maybe.just(CommandConfirmed(command, true))
+                Maybe.just(CommandConfirmed(command, podTakesCommand))
             }
         })
         whenever(history.updateFromState(any())).thenReturn(Completable.complete())
@@ -110,6 +113,38 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
     }
 
     @Test
+    fun `an explicit profile refusal reports failure and clears the active command`() = runBlocking<Unit> {
+        whenever(rh.gs(R.string.command_not_taken)).thenReturn("The Pod did not take the command.")
+        whenever(manager.suspendDelivery(any())).thenReturn(podAnswer())
+        whenever(manager.setBasalProgram(any(), any())).thenReturn(podAnswer().doOnSubscribe { podTakesCommand = false })
+        val profile = mock<PumpProfile>()
+        whenever(profile.getBasalValues()).thenReturn(arrayOf(Profile.ProfileValue(0, 1.0)))
+
+        val result = plugin.setNewBasalProfile(profile)
+
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isFalse()
+        assertThat(result.comment).isEqualTo("The Pod did not take the command.")
+        assertThat(active).isNull()
+    }
+
+    @Test
+    fun `an explicitly refused bolus reports zero delivery without polling for completion`() = runBlocking<Unit> {
+        podTakesCommand = false
+        whenever(rh.gs(R.string.command_not_taken)).thenReturn("The Pod did not take the command.")
+        whenever(manager.bolus(any(), any(), any())).thenReturn(podAnswer())
+
+        val result = plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = 0.05 })
+
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isFalse()
+        assertThat(result.bolusDelivered).isEqualTo(0.0)
+        assertThat(result.comment).isEqualTo("The Pod did not take the command.")
+        assertThat(active).isNull()
+        verify(manager, never()).getStatus(any())
+    }
+
+    @Test
     fun `an unconfirmed basal profile after a confirmed stop reports that the profile failed`() = runBlocking<Unit> {
         whenever(rh.gs(R.string.failed_to_set_the_new_basal_profile)).thenReturn("Profile failed")
         whenever(rh.gs(R.string.setting_basal_profile_might_have_failed)).thenReturn("Profile might have failed")
@@ -123,6 +158,7 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
         assertThat(result.success).isFalse()
         assertThat(result.enacted).isFalse()
         assertThat(result.comment).isEqualTo("Profile failed")
+        assertThat(active?.historyId).isEqualTo(records.values.last().id)
         assertThat(records.values.map { it.commandType })
             .containsExactly(OmnipodCommandType.SUSPEND_DELIVERY, OmnipodCommandType.SET_BASAL_PROFILE).inOrder()
     }

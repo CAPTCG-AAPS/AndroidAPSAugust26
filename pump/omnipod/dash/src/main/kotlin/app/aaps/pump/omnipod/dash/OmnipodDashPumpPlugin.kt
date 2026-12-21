@@ -753,10 +753,13 @@ class OmnipodDashPumpPlugin(
                 }
             }.toSingle {
                 pumpEnactResultProvider().success(true).enacted(true).bolusDelivered(deliveredBolusAmount)
-            }.onErrorReturnItem(
-                // success if canceled
-                pumpEnactResultProvider().success(bolusCanceled).enacted(false)
-            )
+            }.onErrorReturn { error ->
+                if (error is CommandNotTakenException) {
+                    pumpEnactResultProvider().success(false).enacted(false).bolusDelivered(0.0).comment(error.message.orEmpty())
+                } else {
+                    pumpEnactResultProvider().success(bolusCanceled).enacted(false)
+                }
+            }
                 .blockingGet()
             aapsLogger.info(
                 LTag.PUMP,
@@ -872,6 +875,8 @@ class OmnipodDashPumpPlugin(
             historyEntry = history.createRecord(commandType = OmnipodCommandType.CANCEL_BOLUS),
             command = omnipodManager.stopBolus(bolusBeeps).ignoreElements(),
             checkNoActiveCommand = false,
+            // Continue reading delivered insulin even when a faulted pod refuses the stop.
+            failWhenNotTaken = false
         )
     }
 
@@ -1010,7 +1015,9 @@ class OmnipodDashPumpPlugin(
                 aapsLogger.info(LTag.PUMP, "Canceling existing temp basal")
                 executeProgrammingCommand(
                     historyEntry = history.createRecord(OmnipodCommandType.CANCEL_TEMPORARY_BASAL),
-                    command = omnipodManager.stopTempBasal(hasTempBasalBeepEnabled()).ignoreElements()
+                    command = omnipodManager.stopTempBasal(hasTempBasalBeepEnabled()).ignoreElements(),
+                    // The old temp basal may already have ended. The replacement has its own confirmation.
+                    failWhenNotTaken = false
                 ).doOnComplete {
                     notifyOnUnconfirmed(
                         NotificationId.OMNIPOD_TBR_ALERTS,
@@ -1190,7 +1197,9 @@ class OmnipodDashPumpPlugin(
         val ret = executeProgrammingCommand(
             historyEntry = history.createRecord(OmnipodCommandType.DEACTIVATE_POD),
             command = omnipodManager.deactivatePod().ignoreElements(),
-            checkNoActiveCommand = false
+            checkNoActiveCommand = false,
+            // Keep local cleanup available when an already faulted pod can only return its alarm.
+            failWhenNotTaken = !podStateManager.isPodKaput
         ).doOnComplete {
             if (podStateManager.activeCommand != null) {
                 success = false
@@ -1338,6 +1347,8 @@ class OmnipodDashPumpPlugin(
         aapsLogger.info(LTag.PUMP, "Ignoring time change because automatic time handling is not implemented. timeChangeType=${timeChangeType.name}")
     }
 
+    private class CommandNotTakenException(message: String) : IllegalStateException(message)
+
     private fun executeProgrammingCommand(
         pre: Completable = Completable.complete(),
         historyEntry: Single<Long>,
@@ -1345,9 +1356,11 @@ class OmnipodDashPumpPlugin(
             { historyId -> podStateManager.createActiveCommand(historyId) },
         command: Completable,
         post: Completable = Completable.complete(),
-        checkNoActiveCommand: Boolean = true
-    ): Completable {
-        return Completable.concat(
+        checkNoActiveCommand: Boolean = true,
+        failWhenNotTaken: Boolean = true
+    ): Completable = Completable.defer {
+        var denied = false
+        Completable.concat(
             listOf(
                 pre,
                 if (checkNoActiveCommand)
@@ -1363,10 +1376,18 @@ class OmnipodDashPumpPlugin(
                 }.onErrorComplete(),
                 history.updateFromState(podStateManager),
                 podStateManager.updateActiveCommand()
-                    .flatMapCompletable { rxCompletable(Dispatchers.IO) { handleCommandConfirmation(it) } },
+                    .flatMapCompletable { confirmation ->
+                        denied = !confirmation.success
+                        rxCompletable(Dispatchers.IO) { handleCommandConfirmation(confirmation) }
+                    },
                 verifyPumpState(),
                 checkPodKaput(),
                 refreshOverview(),
+                Completable.defer {
+                    // A lost reply leaves the command open. Only a definitive denial belongs here.
+                    if (denied && failWhenNotTaken) Completable.error(CommandNotTakenException(rh.gs(R.string.command_not_taken)))
+                    else Completable.complete()
+                },
                 post,
             )
         )
