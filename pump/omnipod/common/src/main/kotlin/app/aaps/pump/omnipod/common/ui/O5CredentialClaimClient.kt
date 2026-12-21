@@ -2,11 +2,14 @@ package app.aaps.pump.omnipod.common.ui
 
 import com.google.gson.JsonParser
 import com.google.gson.JsonObject
+import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import java.net.HttpURLConnection
 import java.net.URI
 
 /** Claims a credential with a user-entered token and the installation identifier. */
+@SingleIn(AppScope::class)
 class O5CredentialClaimClient internal constructor(
     private val openConnection: (URI) -> HttpURLConnection
 ) {

@@ -164,7 +164,6 @@ class OmnipodDashPumpPlugin(
     @Volatile var bolusDeliveryInProgress = false
 
     private var handler: Handler? = null
-    private var statusChecker: Runnable
     private var nextPodWarningCheck: Long = 0
     @Volatile var stopConnecting: CountDownLatch? = null
     private var scope: CoroutineScope? = null
@@ -182,8 +181,8 @@ class OmnipodDashPumpPlugin(
         private val pumpDescription = PumpDescription().fillFor(PumpType.OMNIPOD_DASH)
     }
 
-    init {
-        statusChecker = Runnable {
+    private val statusChecker = object : Runnable {
+        override fun run() {
             refreshStatusOnUnacknowledgedCommands()
             updatePodWarnings()
             aapsLogger.info(LTag.PUMP, "statusChecker")
@@ -195,7 +194,7 @@ class OmnipodDashPumpPlugin(
             } catch (e: Exception) {
                 aapsLogger.warn(LTag.PUMP, "Error on createFakeTBRWhenNoActivePod=$e")
             }
-            handler?.postDelayed(statusChecker, STATUS_CHECK_INTERVAL_MS)
+            handler?.postDelayed(this, STATUS_CHECK_INTERVAL_MS)
         }
     }
 

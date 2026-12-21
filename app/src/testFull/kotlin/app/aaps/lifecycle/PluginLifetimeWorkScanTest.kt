@@ -49,7 +49,7 @@ class PluginLifetimeWorkScanTest {
         "IntelligoPlugin#onStart" to "same handler, torn down in onStop",
         "RandomBgPlugin#onStart" to "the refresh loop is one job on appScope; onStop cancels it and releases the wake lock (stopLoop), and a second onStart stops the first loop before it starts another",
         "SignatureVerifierPlugin#onStart" to "onStop removes the callbacks, quits the looper and nulls the handler",
-        "OmnipodDashPumpPlugin#scope" to "onStop cancels the scope and tears the handler down",
+        "OmnipodDashPumpPlugin#statusChecker" to "onStop removes the re-posted status check, quits the looper, and clears the handler",
         "OmnipodDashPumpPlugin#onStart" to "onStop cancels the scope and tears the handler down",
         "LoopPlugin#scheduleBuildAndStoreDeviceStatus" to "the job is held in deviceStatusJob and onStop cancels it",
         "LoopPlugin#scheduleSmbFallback" to "the deferred SMB re-run is held in smbFallbackJob and onStop cancels it",
@@ -277,6 +277,11 @@ class PluginLifetimeWorkScanTest {
             1,
             "readStatus(unconfirmed_command). A read. SAFE to abandon - but see handleCommandConfirmation " +
                 "below, which is the reason unconfirmed commands are being chased in the first place."
+        ),
+        "OmnipodDashPumpPlugin.kt#retryAlertSettings" to Site(
+            1,
+            "Enqueues the bounded alert-settings retry before the status command returns. " +
+                "The command queue owns execution after enqueue, so cancelling the wait only drops the result."
         ),
         "OmnipodErosPumpPlugin.kt#queueAcknowledgeAlertsCommand" to Site(
             1,
