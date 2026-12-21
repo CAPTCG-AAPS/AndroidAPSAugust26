@@ -6,19 +6,24 @@ import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
-import app.aaps.pump.omnipod.common.bledriver.pod.command.GetStatusCommand
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
+import app.aaps.pump.omnipod.common.bledriver.pod.command.GetStatusCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.BolusType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.DeliveryStatus
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodConstants
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
 import app.aaps.pump.omnipod.common.bledriver.pod.response.DefaultStatusResponse
 import app.aaps.pump.omnipod.common.bledriver.pod.response.ResponseType
 import app.aaps.pump.omnipod.common.bledriver.pod.state.CommandConfirmed
 import app.aaps.pump.omnipod.common.bledriver.pod.state.OmnipodDashPodStateManager
+import app.aaps.pump.omnipod.common.bledriver.pod.state.OmnipodDashPodStateManagerImpl
 import app.aaps.pump.omnipod.common.definition.OmnipodCommandType
 import app.aaps.pump.omnipod.common.history.data.BolusRecord
 import app.aaps.pump.omnipod.common.history.data.HistoryRecord
 import app.aaps.pump.omnipod.common.history.data.InitialResult
+import app.aaps.pump.omnipod.common.keys.DashStringNonPreferenceKey
 import app.aaps.pump.omnipod.common.queue.command.CommandDeliverBasalCorrection
 import app.aaps.pump.omnipod.common.queue.command.CommandPlayTestBeep
 import app.aaps.pump.omnipod.common.queue.command.CommandUpdateAlertConfiguration
@@ -27,22 +32,26 @@ import app.aaps.pump.omnipod.dash.history.DashHistory
 import app.aaps.shared.tests.TestBaseWithProfile
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import com.google.gson.Gson
 import io.reactivex.rxjava3.core.Completable
 import io.reactivex.rxjava3.core.Maybe
 import io.reactivex.rxjava3.core.Observable
 import io.reactivex.rxjava3.core.Single
+import java.time.ZonedDateTime
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
-import java.time.ZonedDateTime
 
 class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
 
@@ -456,6 +465,104 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
     }
 
     @Test
+    fun `repeated temp basal cancellations before the first pulse queue single-pulse corrections`() = runBlocking<Unit> {
+        val pod = ShortTempBasalPod()
+        val queued = Channel<CommandDeliverBasalCorrection>(Channel.UNLIMITED)
+        var tempBasal: OmnipodDashPodStateManager.TempBasal? = null
+        var lastBolus: OmnipodDashPodStateManager.LastBolus? = null
+        var lastCorrectionAt: Long? = null
+        val initialPumpState = sync.expectedPumpState()
+        whenever(sync.expectedPumpState()).thenAnswer {
+            initialPumpState.copy(temporaryBasal = tempBasal?.let {
+                PumpSync.PumpState.TemporaryBasal(
+                    it.startTime, it.durationInMinutes * 60_000L, it.rate, true,
+                    PumpSync.TemporaryBasalType.NORMAL, it.startTime, it.startTime
+                )
+            })
+        }
+        whenever(sync.syncStopTemporaryBasalWithPumpId(any(), any(), any(), any(), any())).thenReturn(true)
+        whenever(state.deliveryStatus).thenAnswer {
+            if (pod.tempBasalRunning) DeliveryStatus.TEMP_BASAL_ACTIVE else DeliveryStatus.BASAL_ACTIVE
+        }
+        whenever(state.tempBasalActive).thenAnswer { pod.tempBasalRunning }
+        whenever(state.lastBolus).thenAnswer { lastBolus }
+        doAnswer { tempBasal = it.getArgument(0); Unit }.whenever(state).tempBasal = anyOrNull()
+        doAnswer { lastCorrectionAt = pod.elapsedMillis; Unit }.whenever(state).lastBasalCorrectionTime = anyOrNull()
+        whenever(state.needsBasalCorrection()).thenAnswer {
+            val savedPod = Gson().toJson(
+                OmnipodDashPodStateManagerImpl.PodState(
+                    activationProgress = ActivationProgress.COMPLETED,
+                    podStatus = PodStatus.RUNNING_ABOVE_MIN_VOLUME,
+                    pulsesDelivered = pod.deliveredPulses.toShort(),
+                    bolusPulsesDelivered = 0, // Basal correction pulses count as basal delivery.
+                    basalExpected = pod.expectedUnits,
+                    tempBasal = tempBasal,
+                    lastBasalCorrectionTime = lastCorrectionAt?.let {
+                        System.currentTimeMillis() - (pod.elapsedMillis - it)
+                    }
+                )
+            )
+            val snapshotPreferences = mock<Preferences>()
+            whenever(snapshotPreferences.getIfExists(DashStringNonPreferenceKey.PodState)).thenReturn(savedPod)
+            whenever(snapshotPreferences.get(DashStringNonPreferenceKey.PodState)).thenReturn(savedPod)
+            OmnipodDashPodStateManagerImpl(aapsLogger, rxBus, snapshotPreferences).needsBasalCorrection()
+        }
+        whenever(queue.customCommand(any<CommandDeliverBasalCorrection>())).thenAnswer {
+            check(queued.trySend(it.getArgument(0)).isSuccess)
+            pumpEnactResultProvider().success(true)
+        }
+        whenever(manager.setTempBasal(any(), any(), any())).thenAnswer {
+            val rate = it.getArgument<Double>(0)
+            val durationMinutes = it.getArgument<Short>(1)
+            podAnswer().doOnSubscribe { pod.startTempBasal(rate, durationMinutes) }
+        }
+        whenever(manager.stopTempBasal(any())).thenAnswer {
+            podAnswer().doOnSubscribe { pod.cancelTempBasal() }
+        }
+        whenever(manager.bolus(any(), any(), any())).thenAnswer {
+            val units = it.getArgument<Double>(0)
+            podAnswer().doOnSubscribe {
+                pod.deliverCorrection(units)
+                lastBolus = OmnipodDashPodStateManager.LastBolus(
+                    pod.elapsedMillis, units, 0.0, true, records.size.toLong(), BolusType.BASAL_CORRECTION
+                )
+            }
+        }
+        whenever(rh.gs(R.string.setting_temp_basal_might_have_basal_failed)).thenReturn("Temp basal uncertain")
+        whenever(rh.gs(R.string.cancel_temp_basal_result_is_uncertain)).thenReturn("Cancellation uncertain")
+        // Preserve the temp basal in the active command so confirmation takes the normal state update path.
+        whenever(state.createActiveCommand(any(), anyOrNull(), anyOrNull(), anyOrNull())).thenAnswer {
+            val command = OmnipodDashPodStateManager.ActiveCommand(
+                nextNumber, 0, historyId = it.getArgument(0), sendError = null, basalProgram = it.getArgument(1),
+                tempBasal = it.getArgument(2), requestedBolus = it.getArgument(3)
+            )
+            Single.fromCallable { command.also { active = it } }
+        }
+
+        repeat(3) {
+            val start = plugin.setTempBasalAbsolute(2.0, 30, false, PumpSync.TemporaryBasalType.NORMAL)
+            assertWithMessage(start.comment).that(start.success && start.enacted).isTrue()
+            assertThat(pod.tempBasalRunning).isTrue()
+            val before = pod.deliveredPulses
+            pod.advanceBy(80_000) // A pulse at 2 U/h takes 90 seconds from the temp basal command.
+            assertThat(pod.deliveredPulses).isEqualTo(before)
+
+            val cancel = plugin.cancelTempBasal(true)
+            assertWithMessage(cancel.comment).that(cancel.success && cancel.enacted).isTrue()
+            assertThat(pod.tempBasalRunning).isFalse()
+            val correction = withTimeout(5_000) { queued.receive() }
+            val result = plugin.executeCustomCommand(correction)
+            assertWithMessage(result.comment).that(result.success && result.enacted).isTrue()
+
+            pod.advanceBy(180_000) // Pass the cooldown and let the normal basal timer run.
+        }
+
+        assertThat(pod.corrections).containsExactly(0.05, 0.05, 0.05)
+        assertThat(queued.tryReceive().isFailure).isTrue()
+        verify(queue, times(3)).customCommand(any<CommandDeliverBasalCorrection>())
+    }
+
+    @Test
     fun `a stop during a basal correction does not stop the next bolus`() = runBlocking<Unit> {
         whenever(state.needsBasalCorrection()).thenReturn(true)
         var lastBolus: OmnipodDashPodStateManager.LastBolus? = null
@@ -480,5 +587,58 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
         assertWithMessage(result.comment).that(result.success).isTrue()
         assertThat(result.enacted).isTrue()
         assertThat(result.bolusDelivered).isWithin(0.00001).of(0.05)
+    }
+}
+
+// The normal basal timer keeps its phase while a temp basal suppresses its pulses. Each temp
+// basal starts a fresh timer and any fraction left at cancellation is discarded.
+private class ShortTempBasalPod {
+
+    private val pulseUnits = PodConstants.POD_PULSE_BOLUS_UNITS
+    private val basalPulseMillis = 90_000L // 2 U/h
+    private var tempStart: Long? = null
+    private var tempEnd: Long = 0
+    private var tempPulseMillis: Long = 0
+
+    var elapsedMillis: Long = 0
+        private set
+    var deliveredPulses: Int = 0
+        private set
+    var expectedUnits: Double = 0.0
+        private set
+    val corrections = mutableListOf<Double>()
+    val tempBasalRunning: Boolean get() = tempStart != null
+
+    fun startTempBasal(rate: Double, durationMinutes: Short) {
+        check(!tempBasalRunning)
+        tempStart = elapsedMillis
+        tempEnd = elapsedMillis + durationMinutes * 60_000L
+        tempPulseMillis = (pulseUnits * 3_600_000 / rate).toLong()
+    }
+
+    fun cancelTempBasal() {
+        check(tempBasalRunning)
+        tempStart = null
+    }
+
+    fun advanceBy(millis: Long) {
+        val now = elapsedMillis + millis
+        val start = tempStart
+        if (start == null) {
+            deliveredPulses += (now / basalPulseMillis - elapsedMillis / basalPulseMillis).toInt()
+            expectedUnits += millis.toDouble() / basalPulseMillis * pulseUnits
+        } else {
+            check(now < tempEnd) { "The scenario cancels the temp basal before it expires" }
+            deliveredPulses += ((now - start) / tempPulseMillis - (elapsedMillis - start) / tempPulseMillis).toInt()
+            expectedUnits += millis.toDouble() / tempPulseMillis * pulseUnits
+        }
+        elapsedMillis = now
+    }
+
+    fun deliverCorrection(units: Double) {
+        check(units == pulseUnits)
+        check(units <= expectedUnits - deliveredPulses * pulseUnits + pulseUnits / 2)
+        corrections += units
+        deliveredPulses++
     }
 }
