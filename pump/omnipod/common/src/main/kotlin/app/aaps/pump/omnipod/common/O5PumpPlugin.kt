@@ -58,6 +58,7 @@ import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlertConfiguration
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlertTrigger
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlertType
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.BasalProgram
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.BeepRepetitionType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.BeepType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.O5_FIXED_NONCE
@@ -727,6 +728,20 @@ class O5PumpPlugin @Inject constructor(
 
         val podSequence = podStateManager.sequenceNumberOfLastProgrammingCommand
         val sentSequence = pending.sequenceNumber
+        if (pending.type == O5PodStateManager.PendingDoseType.BASAL_PROGRAM) {
+            // Basal delivery may be from the previous program. Require the sequence of this write.
+            if (podSequence != null && sentSequence != null) {
+                val matches = (podSequence.toInt() and 0x0f) == (sentSequence.toInt() and 0x0f)
+                if (matches && deliveryStatus?.basalActive() == true) {
+                    val program = pending.requestedBasalProgram ?: return
+                    val offset = pending.basalTimeZoneOffset ?: return
+                    confirmBasalProfile(program, offset)
+                } else if (!matches && deliveryStatus?.suspended() == true) {
+                    podStateManager.pendingDoseCommand = null
+                }
+            }
+            return
+        }
         if (pending.matchesBolusStop(podSequence) && deliveryStatus?.bolusDeliveringActive() != true) {
             if (deliveryStatus == null || (!deliveryStatus.basalActive() && !deliveryStatus.tempBasalActive() && !deliveryStatus.suspended())) return
             val requested = pending.requestedUnits ?: return
@@ -800,10 +815,7 @@ class O5PumpPlugin @Inject constructor(
                     podStateManager.pendingDoseCommand = null
                 }
 
-            O5PodStateManager.PendingDoseType.BASAL_PROGRAM      ->
-                if (podStateManager.deliveryStatus?.basalActive() == true) {
-                    podStateManager.pendingDoseCommand = null
-                }
+            O5PodStateManager.PendingDoseType.BASAL_PROGRAM -> Unit // Settled above using the programming sequence.
 
             O5PodStateManager.PendingDoseType.SUSPEND -> Unit // Settled above using delivery status.
         }
@@ -830,7 +842,10 @@ class O5PumpPlugin @Inject constructor(
     private suspend fun pendingDoseResolved(): Boolean {
         val pending = podStateManager.pendingDoseCommand ?: return true
         return try {
-            if (pending.type == O5PodStateManager.PendingDoseType.SUSPEND || pending.type == O5PodStateManager.PendingDoseType.TEMP_BASAL_START) {
+            if (pending.type == O5PodStateManager.PendingDoseType.SUSPEND ||
+                pending.type == O5PodStateManager.PendingDoseType.TEMP_BASAL_START ||
+                pending.type == O5PodStateManager.PendingDoseType.BASAL_PROGRAM
+            ) {
                 readDefaultStatus(requireResponse = true).blockingAwait()
             } else {
                 fetchStatus().blockingAwait()
@@ -895,7 +910,7 @@ class O5PumpPlugin @Inject constructor(
             O5PodStateManager.PendingDoseType.BOLUS             -> status.bolusDeliveringActive()
             O5PodStateManager.PendingDoseType.TEMP_BASAL_START  -> status.tempBasalActive()
             O5PodStateManager.PendingDoseType.TEMP_BASAL_CANCEL -> !status.tempBasalActive()
-            O5PodStateManager.PendingDoseType.BASAL_PROGRAM     -> status.basalActive()
+            O5PodStateManager.PendingDoseType.BASAL_PROGRAM     -> false
             O5PodStateManager.PendingDoseType.SUSPEND           -> status.suspended()
         }
     }
@@ -935,32 +950,48 @@ class O5PumpPlugin @Inject constructor(
             }
 
             avoidSequenceClash()
-            podStateManager.pendingDoseCommand = O5PodStateManager.PendingDoseCommand(
+            val programmedAt = Date()
+            val timeZoneOffset = TimeZone.getDefault().getOffset(programmedAt.time)
+            val pending = O5PodStateManager.PendingDoseCommand(
                 type = O5PodStateManager.PendingDoseType.BASAL_PROGRAM,
-                startedAt = System.currentTimeMillis(),
-                sequenceNumber = podStateManager.msgSequenceNumber.toShort()
+                startedAt = programmedAt.time,
+                sequenceNumber = podStateManager.msgSequenceNumber.toShort(),
+                requestedBasalProgram = basalProgram,
+                basalTimeZoneOffset = timeZoneOffset
             )
-            armStatusChecker()
             val cmd = ProgramBasalCommand.Builder()
                 .setUniqueId(requirePodId())
                 .setSequenceNumber(podStateManager.msgSequenceNumber.toShort())
                 .setNonce(FIXED_NONCE)
                 .setBasalProgram(basalProgram)
                 .setProgramReminder(ProgramReminder(atStart = basalBeeps, atEnd = false, atInterval = 0))
-                .setCurrentTime(Date())
+                .setCurrentTime(programmedAt)
                 .build()
-            sendCommand(cmd, DefaultStatusResponse::class).ignoreElements().blockingAwait()
-            podStateManager.basalProgram = basalProgram
-            // The pod runs this program against the clock it was just given, so remember which
-            // time zone that was - see O5PodStateManager.sameTimeZone.
-            podStateManager.timeZoneOffset = TimeZone.getDefault().getOffset(System.currentTimeMillis())
-            podStateManager.deliverySuspended = false
-            podStateManager.pendingDoseCommand = null
-            notificationManager.post(NotificationId.PROFILE_SET_OK, TextRef.AndroidRes(app.aaps.core.ui.R.string.profile_set_ok))
-            disableSuspendAlerts()
-            // Delivery is running again - end a zero basal left over from an earlier failure.
-            syncStoppedDelivery()
+            podStateManager.pendingDoseCommand = pending
+            armStatusChecker()
+            var mayHaveReachedPod = false
+            val receivedProfileReply = try {
+                requireDefaultStatus(sendCommand(cmd, DefaultStatusResponse::class).doOnNext { event ->
+                    if (event.isCommandSent() || event is PodEvent.ResponseReceived) mayHaveReachedPod = true
+                }).blockingAwait()
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!mayHaveReachedPod) {
+                    podStateManager.pendingDoseCommand = null
+                    throw e
+                }
+                if (!readStatusForRecovery()) throw e
+                reconcilePendingDose()
+                if (podStateManager.pendingDoseCommand != null || podStateManager.deliveryStatus?.basalActive() != true) throw e
+                false
+            }
+
+            if (receivedProfileReply) confirmBasalProfile(basalProgram, timeZoneOffset)
             pumpEnactResultProvider().success(true).enacted(true)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             aapsLogger.error(LTag.PUMP, "Error in O5 setNewBasalProfile", e)
             // The pod was suspended to write the new program and the write did not go through,
@@ -969,6 +1000,18 @@ class O5PumpPlugin @Inject constructor(
             notifyUncertain(NotificationId.FAILED_UPDATE_PROFILE, rh.gs(R.string.omnipod_5_error_setting_basal_profile_might_have_failed))
             pumpEnactResultProvider().success(false).enacted(false)
         }
+    }
+
+    private suspend fun confirmBasalProfile(basalProgram: BasalProgram, timeZoneOffset: Int) {
+        podStateManager.basalProgram = basalProgram
+        podStateManager.timeZoneOffset = timeZoneOffset
+        podStateManager.deliverySuspended = false
+        podStateManager.pendingDoseCommand = null
+        notificationManager.dismiss(NotificationId.FAILED_UPDATE_PROFILE)
+        notificationManager.post(NotificationId.PROFILE_SET_OK, TextRef.AndroidRes(app.aaps.core.ui.R.string.profile_set_ok))
+        disableSuspendAlerts()
+        // Delivery is running again, so end the suspension record.
+        syncStoppedDelivery()
     }
 
     override fun isThisProfileSet(profile: PumpProfile): Boolean {

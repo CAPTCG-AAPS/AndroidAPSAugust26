@@ -24,6 +24,7 @@ import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.MessageIOException
 import app.aaps.pump.omnipod.common.bledriver.pod.command.DeactivateCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.GetStatusCommand
+import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramAlertsCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBasalCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBeepsCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.command.ProgramBolusCommand
@@ -36,6 +37,7 @@ import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlarmType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlertType
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.BasalProgram
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.DeliveryStatus
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.O5_FIXED_NONCE
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
@@ -77,6 +79,7 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.util.TimeZone
 
 /**
  * Covers the safety-relevant gating logic and simple property surface of [O5PumpPlugin] -
@@ -582,6 +585,74 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         assertThat(result.enacted).isTrue()
         verify(bleManager).sendCommand(argThat<Command> { this is ProgramBasalCommand }, eq(DefaultStatusResponse::class))
         assertThat(state.deliverySuspended).isFalse()
+    }
+
+    @ParameterizedTest
+    @CsvSource("true, true", "true, false", "false, true")
+    fun `a lost basal profile reply requires fresh status with the write sequence`(replies: Boolean, sequenceMatches: Boolean) = runBlocking<Unit> {
+        val oldProgram = BasalProgram(listOf(BasalProgram.Segment(0, 48, 50)))
+        val expectedProgram = BasalProgram(listOf(BasalProgram.Segment(0, 48, 100)))
+        val previousOffset = -1
+        val state = suspendedPodState(PodStatus.RUNNING_ABOVE_MIN_VOLUME).apply {
+            podId = 12345L
+            basalProgram = oldProgram
+            timeZoneOffset = previousOffset
+            increaseMessageSequenceNumber()
+        }
+        val driver = createPlugin(state)
+        val profile = mock<PumpProfile>()
+        whenever(profile.getBasalValues()).thenReturn(arrayOf(Profile.ProfileValue(0, 1.0)))
+        whenever(pumpSync.expectedPumpState()).thenReturn(noRunningTempBasal())
+        whenever(bleManager.connect()).thenReturn(Observable.empty())
+        whenever(rh.gs(R.string.omnipod_5_error_setting_basal_profile_might_have_failed)).thenReturn("Basal profile uncertain")
+        lateinit var write: O5PodStateManager.PendingDoseCommand
+        whenever(bleManager.sendCommand(any(), eq(DefaultStatusResponse::class))).thenAnswer {
+            when (val command = it.getArgument<Command>(0)) {
+                is ProgramBasalCommand -> {
+                    write = requireNotNull(state.pendingDoseCommand)
+                    Observable.just<PodEvent>(PodEvent.CommandSendNotConfirmed(command))
+                        .concatWith(Observable.error(MessageIOException("Lost basal profile reply")))
+                }
+                is GetStatusCommand -> {
+                    val sequence = requireNotNull(write.sequenceNumber)
+                    val reply = mock<DefaultStatusResponse>()
+                    whenever(reply.podStatus).thenReturn(PodStatus.RUNNING_ABOVE_MIN_VOLUME)
+                    whenever(reply.deliveryStatus).thenReturn(DeliveryStatus.BASAL_ACTIVE)
+                    val reportedSequence = if (sequenceMatches) sequence else ((sequence + 1) and 0xf).toShort()
+                    whenever(reply.sequenceNumberOfLastProgrammingCommand).thenReturn(reportedSequence)
+                    state.updateFromDefaultStatusResponse(reply)
+                    // A cached status update on its own cannot stand in for a response to this read.
+                    if (replies) Observable.just<PodEvent>(PodEvent.ResponseReceived(command, reply))
+                    else Observable.empty<PodEvent>()
+                }
+                is ProgramAlertsCommand -> Observable.just<PodEvent>(PodEvent.ResponseReceived(command, mock<DefaultStatusResponse>()))
+                else -> error("Unexpected command: $command")
+            }
+        }
+
+        val result = driver.setNewBasalProfile(profile)
+
+        inOrder(bleManager) {
+            verify(bleManager).sendCommand(argThat<Command> { this is ProgramBasalCommand }, eq(DefaultStatusResponse::class))
+            verify(bleManager).sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))
+        }
+        val expectedOffset = TimeZone.getDefault().getOffset(write.startedAt)
+        assertThat(write.requestedBasalProgram).isEqualTo(expectedProgram)
+        assertThat(write.basalTimeZoneOffset).isEqualTo(expectedOffset)
+        val confirmed = replies && sequenceMatches
+        assertThat(result.success).isEqualTo(confirmed)
+        assertThat(result.enacted).isEqualTo(confirmed)
+        if (confirmed) {
+            assertThat(state.basalProgram).isEqualTo(expectedProgram)
+            assertThat(state.timeZoneOffset).isEqualTo(expectedOffset)
+            assertThat(state.deliverySuspended).isFalse()
+            assertThat(state.pendingDoseCommand).isNull()
+        } else {
+            assertThat(state.basalProgram).isEqualTo(oldProgram)
+            assertThat(state.timeZoneOffset).isEqualTo(previousOffset)
+            assertThat(state.pendingDoseCommand).isEqualTo(write)
+            verify(notificationManager).post(NotificationId.FAILED_UPDATE_PROFILE, "Basal profile uncertain", sound = AlarmSound.BOLUS_ERROR)
+        }
     }
 
     private fun suspendedPodState(status: PodStatus) =

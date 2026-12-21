@@ -209,7 +209,9 @@ interface O5PodStateManager {
         /** Every attempted bolus stop may be the last programming command the pod accepted. */
         val bolusStopSequences: List<Short>? = null,
         /** Original treatment type for a temp basal whose reply may be lost. */
-        val tempBasalType: PumpSync.TemporaryBasalType? = null
+        val tempBasalType: PumpSync.TemporaryBasalType? = null,
+        val requestedBasalProgram: BasalProgram? = null,
+        val basalTimeZoneOffset: Int? = null
     ) : Serializable {
 
         internal fun matchesBolusStop(podSequence: Short?): Boolean =

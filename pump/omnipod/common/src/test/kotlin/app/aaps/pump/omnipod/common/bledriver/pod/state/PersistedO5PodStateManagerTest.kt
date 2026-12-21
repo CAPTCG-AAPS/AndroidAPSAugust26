@@ -110,6 +110,20 @@ class PersistedO5PodStateManagerTest : TestBase() {
     }
 
     @Test
+    fun `pending basal profile retains the program and time zone across reload`() {
+        val pending = O5PodStateManager.PendingDoseCommand(
+            type = O5PodStateManager.PendingDoseType.BASAL_PROGRAM,
+            startedAt = 123456789L,
+            sequenceNumber = 4,
+            requestedBasalProgram = BasalProgram(listOf(BasalProgram.Segment(0, 48, 100))),
+            basalTimeZoneOffset = 20_700_000
+        )
+        newManager().pendingDoseCommand = pending
+
+        assertThat(newManager().pendingDoseCommand).isEqualTo(pending)
+    }
+
+    @Test
     fun `pendingDoseCommand round-trips including nested bolusType enum`() {
         val pending = O5PodStateManager.PendingDoseCommand(
             type = O5PodStateManager.PendingDoseType.BOLUS,
