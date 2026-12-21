@@ -544,7 +544,8 @@ class OmnipodDashPodStateManagerImpl(
             if (activeCommand == null) {
                 val command = OmnipodDashPodStateManager.ActiveCommand(
                     podState.messageSequenceNumber,
-                    createdRealtime = SystemClock.elapsedRealtime(),
+                    // A status read before this command cannot confirm it, even in the same millisecond.
+                    createdRealtime = maxOf(SystemClock.elapsedRealtime(), podState.lastStatusResponseReceived + 1),
                     historyId = historyId,
                     sendError = null,
                     basalProgram = basalProgram,

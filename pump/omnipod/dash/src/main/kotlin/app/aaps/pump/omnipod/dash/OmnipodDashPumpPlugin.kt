@@ -58,6 +58,8 @@ import app.aaps.pump.omnipod.common.bledriver.pod.definition.BolusType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.DeliveryStatus
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodConstants
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodConstants.Companion.POD_EXPIRATION_IMMINENT_ALERT_HOURS_REMAINING
+import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
+import app.aaps.pump.omnipod.common.bledriver.pod.response.DefaultStatusResponse
 import app.aaps.pump.omnipod.common.bledriver.pod.response.ResponseType
 import app.aaps.pump.omnipod.common.bledriver.pod.state.CommandConfirmed
 import app.aaps.pump.omnipod.common.bledriver.pod.state.OmnipodDashPodStateManager
@@ -90,6 +92,7 @@ import dev.zacsweers.metro.IntKey
 import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.binding
 import io.reactivex.rxjava3.core.Completable
+import io.reactivex.rxjava3.core.Observable
 import io.reactivex.rxjava3.core.Single
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1198,6 +1201,8 @@ class OmnipodDashPumpPlugin(
             historyEntry = history.createRecord(OmnipodCommandType.DEACTIVATE_POD),
             command = omnipodManager.deactivatePod().ignoreElements(),
             checkNoActiveCommand = false,
+            // A faulted pod may answer a status read with its alarm. Still allow deactivation.
+            avoidSequenceClash = false,
             // Keep local cleanup available when an already faulted pod can only return its alarm.
             failWhenNotTaken = !podStateManager.isPodKaput
         ).doOnComplete {
@@ -1364,6 +1369,7 @@ class OmnipodDashPumpPlugin(
         command: Completable,
         post: Completable = Completable.complete(),
         checkNoActiveCommand: Boolean = true,
+        avoidSequenceClash: Boolean = true,
         failWhenNotTaken: Boolean = true
     ): Completable = Completable.defer {
         var denied = false
@@ -1374,6 +1380,7 @@ class OmnipodDashPumpPlugin(
                     podStateManager.observeNoActiveCommand()
                 else
                     Completable.complete(),
+                if (avoidSequenceClash) avoidSequenceClash() else Completable.complete(),
                 historyEntry
                     .flatMap { activeCommandEntry(it) }
                     .ignoreElement(),
@@ -1398,6 +1405,23 @@ class OmnipodDashPumpPlugin(
                 post,
             )
         )
+    }
+
+    private fun avoidSequenceClash(): Completable = Completable.defer {
+        if (!hasSequenceClash()) return@defer Completable.complete()
+
+        omnipodManager.getStatus(ResponseType.StatusResponseType.DEFAULT_STATUS_RESPONSE)
+            .filter { it is PodEvent.ResponseReceived && it.response is DefaultStatusResponse }
+            .switchIfEmpty(Observable.error(IllegalStateException("No Omnipod Dash default status response")))
+            .ignoreElements()
+            .andThen(Completable.fromAction {
+                check(!hasSequenceClash()) { "Could not obtain a distinct Omnipod Dash programming sequence" }
+            })
+    }
+
+    private fun hasSequenceClash(): Boolean {
+        val last = podStateManager.sequenceNumberOfLastProgrammingCommand ?: return false
+        return (podStateManager.messageSequenceNumber.toInt() and 0x0f) == (last.toInt() and 0x0f)
     }
 
     private fun refreshOverview(): Completable = Completable.defer {

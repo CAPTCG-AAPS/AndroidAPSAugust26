@@ -6,10 +6,13 @@ import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
+import app.aaps.pump.omnipod.common.bledriver.pod.command.GetStatusCommand
 import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.BolusType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.DeliveryStatus
+import app.aaps.pump.omnipod.common.bledriver.pod.response.DefaultStatusResponse
+import app.aaps.pump.omnipod.common.bledriver.pod.response.ResponseType
 import app.aaps.pump.omnipod.common.bledriver.pod.state.CommandConfirmed
 import app.aaps.pump.omnipod.common.bledriver.pod.state.OmnipodDashPodStateManager
 import app.aaps.pump.omnipod.common.definition.OmnipodCommandType
@@ -87,7 +90,7 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
             val requestedBolus = it.getArgument<Double?>(3)
             Single.fromCallable {
                 OmnipodDashPodStateManager.ActiveCommand(
-                    1, 0, historyId = id, sendError = null, basalProgram = null, tempBasal = null, requestedBolus = requestedBolus
+                    nextNumber, 0, historyId = id, sendError = null, basalProgram = null, tempBasal = null, requestedBolus = requestedBolus
                 ).also { command -> active = command }
             }
         }
@@ -111,6 +114,63 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
                 }
             }
         whenever(history.getById(any())).thenAnswer { records.getValue(it.getArgument(0)) }
+    }
+
+    @Test
+    fun `a fresh status reply clears a Dash sequence collision before programming`() {
+        whenever(state.sequenceNumberOfLastProgrammingCommand).thenReturn(0)
+        val read = ResponseType.StatusResponseType.DEFAULT_STATUS_RESPONSE
+        val reply = PodEvent.ResponseReceived(mock<GetStatusCommand>(), mock<DefaultStatusResponse>())
+        whenever(manager.getStatus(read)).thenReturn(Observable.defer<PodEvent> {
+            assertThat(active).isNull()
+            assertThat(records).isEmpty()
+            nextNumber = 2
+            Observable.just(reply)
+        })
+        val sentSequences = mutableListOf<Short>()
+        whenever(manager.playBeep(any())).thenReturn(podAnswer().doOnSubscribe {
+            sentSequences += requireNotNull(active).sequence
+        })
+
+        val result = plugin.executeCustomCommand(CommandPlayTestBeep())
+
+        assertThat(result.success).isTrue()
+        assertThat(result.enacted).isTrue()
+        verify(manager).getStatus(read)
+        assertThat(sentSequences).containsExactly(2.toShort())
+    }
+
+    @Test
+    fun `a failed status read leaves a colliding Dash bolus unsent and unrecorded`() = runBlocking<Unit> {
+        whenever(state.sequenceNumberOfLastProgrammingCommand).thenReturn(0)
+        val read = ResponseType.StatusResponseType.DEFAULT_STATUS_RESPONSE
+        whenever(manager.getStatus(read)).thenReturn(Observable.error(IllegalStateException("Lost status reply")))
+        var bolusSent = false
+        whenever(manager.bolus(any(), any(), any())).thenReturn(podAnswer().doOnSubscribe { bolusSent = true })
+
+        val result = plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = 0.05 })
+
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isFalse()
+        verify(manager).getStatus(read)
+        assertThat(bolusSent).isFalse()
+        assertThat(records).isEmpty()
+        assertThat(active).isNull()
+    }
+
+    @Test
+    fun `a status reply that leaves the Dash sequence colliding does not permit programming`() {
+        whenever(state.sequenceNumberOfLastProgrammingCommand).thenReturn(0)
+        val reply = PodEvent.ResponseReceived(mock<GetStatusCommand>(), mock<DefaultStatusResponse>())
+        whenever(manager.getStatus(any())).thenReturn(Observable.just<PodEvent>(reply))
+        var beepSent = false
+        whenever(manager.playBeep(any())).thenReturn(podAnswer().doOnSubscribe { beepSent = true })
+
+        val result = plugin.executeCustomCommand(CommandPlayTestBeep())
+
+        assertThat(result.success).isFalse()
+        assertThat(beepSent).isFalse()
+        assertThat(records).isEmpty()
     }
 
     @Test
