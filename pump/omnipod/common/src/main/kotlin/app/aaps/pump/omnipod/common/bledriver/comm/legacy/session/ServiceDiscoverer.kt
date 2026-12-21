@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothGattCharacteristic
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.ConnectException
+import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.MissingPodServiceException
 import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.io.CharacteristicType
 import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.session.BleConnection
 import app.aaps.pump.omnipod.common.bledriver.comm.legacy.callbacks.BleCommCallbacks
@@ -37,7 +38,7 @@ class ServiceDiscoverer(
             throw ConnectException("Missing bluetooth permission")
         }
         connectionWaitCond.timeoutMs?.let {
-            bleCallbacks.waitForServiceDiscovery(it)
+            if (!bleCallbacks.waitForServiceDiscovery(it)) throw ConnectException("Service discovery timed out")
         }
         connectionWaitCond.stopConnection?.let {
             while (!bleCallbacks.waitForServiceDiscovery(STOP_CONNECTING_CHECK_INTERVAL_MS)) {
@@ -52,12 +53,12 @@ class ServiceDiscoverer(
                 for (svc in gatt.services) {
                     logger.debug(LTag.PUMPBTCOMM, "Found service: ${svc.uuid}")
                 }
-                throw ConnectException("Service not found: $SERVICE_UUID")
+                throw MissingPodServiceException("Service not found: $SERVICE_UUID")
             }
         val cmdChar = service.getCharacteristic(CharacteristicType.CMD.uuid)
-            ?: throw ConnectException("Characteristic not found: ${CharacteristicType.CMD.value}")
+            ?: throw MissingPodServiceException("Characteristic not found: ${CharacteristicType.CMD.value}")
         val dataChar = service.getCharacteristic(dataType.uuid)
-            ?: throw ConnectException("Characteristic not found: ${dataType.value}")
+            ?: throw MissingPodServiceException("Characteristic not found: ${dataType.value}")
         return mapOf(
             CharacteristicType.CMD to cmdChar,
             dataType to dataChar

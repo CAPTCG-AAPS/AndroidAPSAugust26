@@ -15,6 +15,7 @@ import app.aaps.pump.omnipod.common.bledriver.comm.Ids
 import app.aaps.pump.omnipod.common.bledriver.comm.endecrypt.EnDecrypt
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.ConnectException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.FailedToConnectException
+import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.MissingPodServiceException
 import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.io.CharacteristicType
 import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.session.BleConnection
 import app.aaps.pump.omnipod.common.bledriver.comm.legacy.callbacks.BleCommCallbacks
@@ -92,6 +93,24 @@ abstract class SharedBleConnection(
 
     @Synchronized
     final override fun connect(connectionWaitCond: ConnectionWaitCondition) {
+        try {
+            connectOnce(connectionWaitCond.copy())
+        } catch (e: MissingPodServiceException) {
+            disconnect(true)
+            if (connectionWaitCond.stopConnection?.count == 0L) throw e
+            aapsLogger.warn(LTag.PUMPBTCOMM, "$connectionName link is missing required services. Reconnecting once.")
+            try {
+                connectOnce(connectionWaitCond.copy())
+            } catch (retryFailure: Exception) {
+                disconnect(true)
+                throw retryFailure
+            }
+        } finally {
+            connectionWaitCondition = null
+        }
+    }
+
+    private fun connectOnce(connectionWaitCond: ConnectionWaitCondition) {
         aapsLogger.debug(LTag.PUMPBTCOMM, "Connecting $connectionName connectionWaitCond=$connectionWaitCond")
         connectionWaitCondition = connectionWaitCond
         recordConnectionAttempt()
@@ -111,23 +130,20 @@ abstract class SharedBleConnection(
         val before = SystemClock.elapsedRealtime()
         if (waitForConnection(connectionWaitCond) !is Connected) {
             updateConnectionState(LifecycleState.DISCONNECTED)
-            connectionWaitCondition = null
             throw FailedToConnectException(podDevice.address)
         }
         connectionWaitCond.timeoutMs?.let { timeoutMs ->
             connectionWaitCond.timeoutMs = (timeoutMs - (SystemClock.elapsedRealtime() - before))
                 .coerceAtLeast(MIN_DISCOVERY_TIMEOUT_MS)
         }
-        updateConnectionState(LifecycleState.CONNECTED)
-
         val discovered = discoverServices(gatt, connectionWaitCond)
+        updateConnectionState(LifecycleState.CONNECTED)
         prepareGatt(gatt)
         val (cmdBleIO, dataBleIO) = createMessageIO(gatt, discovered)
         msgIO = MessageIO(aapsLogger, cmdBleIO, dataBleIO, ::parsePacket)
         hello(cmdBleIO)
         cmdBleIO.readyToRead()
         dataBleIO.readyToRead()
-        connectionWaitCondition = null
     }
 
     @Synchronized
