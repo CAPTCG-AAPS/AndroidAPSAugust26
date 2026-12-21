@@ -17,7 +17,7 @@ import kotlin.math.abs
  * The master keeps the list of the silences that hold now in `StringNonKey.AlertSharedSilences` and sends it to every
  * client in its hot status doc; a client sends its own to the master over the client-control link. The phone that
  * silences does it at once on itself, never waiting for this way round: a client that is not connected still stops
- * ringing.
+ * ringing, and the other phones receive the dismissal when the connection returns.
  */
 @Serializable
 data class SharedSilence(
@@ -35,6 +35,13 @@ data class SharedSilence(
     /** Whether it is for the occurrence of an alert raised at [alertRaisedAt]: the phones see the same readings. */
     fun isFor(source: String, key: String, alertRaisedAt: Long): Boolean =
         this.source == source && this.key == key && abs(alertRaisedAt - raisedAt) <= RAISED_AT_TOLERANCE_MS
+
+    /** Whether the master has this dismissal or one that supersedes it. */
+    fun isSettledIn(list: List<SharedSilence>): Boolean = list.any { it == this || isOlderThan(it) }
+
+    // Phone clocks can differ, so a small timestamp difference does not establish ordering.
+    private fun isOlderThan(other: SharedSilence): Boolean =
+        source == other.source && key == other.key && other.sentAt > sentAt + MAX_CLOCK_AHEAD_MS
 
     companion object {
 
@@ -58,9 +65,12 @@ data class SharedSilence(
 
         fun toJson(list: List<SharedSilence>): String = json.encodeToString(listSerializer, list)
 
-        /** [list] with [silence] added: one per alarm, the newest given wins; the ones that are over are dropped. */
-        fun merge(list: List<SharedSilence>, silence: SharedSilence, now: Long): List<SharedSilence> =
-            (list.filterNot { it.source == silence.source && it.key == silence.key } + silence).filter { it.until > now }
+        /** Keep one active dismissal per alarm. A late retry cannot replace a known newer dismissal. */
+        fun merge(list: List<SharedSilence>, silence: SharedSilence, now: Long): List<SharedSilence> {
+            val valid = list.filter { it.until > now }
+            if (silence.until <= now || valid.any { silence.isOlderThan(it) }) return valid
+            return valid.filterNot { it.source == silence.source && it.key == silence.key } + silence
+        }
     }
 }
 
@@ -76,6 +86,6 @@ interface SharedSilenceLink {
      */
     fun available(): Boolean
 
-    /** Client: sends [silence] to the master, which applies it and passes it to the other clients. Fire and forget. */
+    /** Client: sends [silence] to the master, which applies it and passes it to the other clients. Retries while the dismissal is active. */
     fun send(silence: SharedSilence)
 }

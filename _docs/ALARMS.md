@@ -490,8 +490,9 @@ rings because of it (decided 2026-11-21: acceptable).
   role or higher sends Dismiss to the master over the existing `alert_silence` message. The master publishes active
   dismissals through `StringNonKey.AlertSharedSilences`. Phones match the kind and occurrence and can apply a
   dismissal that arrives before the matching alarm is raised. Each phone still controls how it rings.
-- If the client cannot reach the master when sending, the other phones may continue ringing. A dismissal from a
-  clock more than five minutes ahead, lasting more than four hours, or already expired is refused.
+- If the client cannot reach the master, it retries while the dismissal remains active, until the master's status
+  confirms it. Pending retries live in memory and end when the originating app restarts. A dismissal from a clock
+  more than five minutes ahead, lasting more than four hours, or already expired is refused.
 - **Escalation (a later step).** A client can be set to ring only when the master has not answered within N minutes;
   optionally an SMS to a contact. It needs the shared silence.
 

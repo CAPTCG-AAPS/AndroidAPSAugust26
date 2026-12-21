@@ -748,6 +748,34 @@ internal class ClientControlReceiverTest {
         assertThat(acks).isEmpty()
     }
 
+    @Test
+    fun aRetriedDismissalReachesTheSharedListWithItsOriginalExpiration() = runTest {
+        val (clientId, secret) = pair()
+        authorizedRepository.markActive(clientId, counterReceived = 1L, now = now - 5_000L)
+        val identifier = "${ClientControlPublisher.IDENTIFIER_CMD_PREFIX}alert_silence_$clientId"
+        val delayed = silence(until = now + 5 * 60_000L, sentAt = now - 25 * 60_000L)
+
+        sut.onSettingsDocChanged(identifier, wrap(envelope(clientId, secret, message = delayed, counter = 5L)))
+
+        assertThat(sharedSilences()).containsExactly(
+            SharedSilence(delayed.source, delayed.key, delayed.raisedAt, delayed.until, delayed.sentAt)
+        )
+    }
+
+    @Test
+    fun aLateRetryDoesNotReplaceTheNewerDismissalInTheSharedList() = runTest {
+        val (clientId, secret) = pair()
+        authorizedRepository.markActive(clientId, counterReceived = 1L, now = now - 5_000L)
+        val identifier = "${ClientControlPublisher.IDENTIFIER_CMD_PREFIX}alert_silence_$clientId"
+        val delayed = silence(until = now + 5 * 60_000L, sentAt = now - 25 * 60_000L)
+        val newer = SharedSilence(delayed.source, delayed.key, delayed.raisedAt, now + 25 * 60_000L, now - 5 * 60_000L)
+        storage[StringNonKey.AlertSharedSilences.key] = SharedSilence.toJson(listOf(newer))
+
+        sut.onSettingsDocChanged(identifier, wrap(envelope(clientId, secret, message = delayed, counter = 5L)))
+
+        assertThat(sharedSilences()).containsExactly(newer)
+    }
+
     /** It quiets the master's phone too: a client that may only look cannot. */
     @Test
     fun alertSilenceFromReadOnlyClientIsRefused() = runTest {

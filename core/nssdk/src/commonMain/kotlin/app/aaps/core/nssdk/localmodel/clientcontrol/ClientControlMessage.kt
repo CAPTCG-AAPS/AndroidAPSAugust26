@@ -178,7 +178,8 @@ sealed class ClientControlMessage {
 
     /**
      * Dismiss of a BG alarm on a client (`_docs/ALARMS.md`, decision 21): the same alarm goes away on the master, which
-     * passes it to every client in its hot status doc. It is already gone on the client, so this is fire-and-forget.
+     * passes it to every client in its hot status doc. The originating client retries until that doc includes the dismissal
+     * or it expires.
      * [raisedAt] names the occurrence, [until] is when it rings again if it is still there, [sentAt] the client's clock
      * when it was given; all epoch ms.
      */

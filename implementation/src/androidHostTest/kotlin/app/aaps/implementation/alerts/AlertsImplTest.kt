@@ -2202,13 +2202,15 @@ class AlertsImplTest : TestBase() {
     }
 
     @Test
-    fun `a silence is never sent to another phone`() {
+    fun `a local silence never queues a dismissal for another phone`() {
         whenever(config.AAPSCLIENT).thenReturn(true)
         sut.raise(bgLow())
 
         sut.silence(BgAlert.SOURCE, "low", 30)
         sut.silence(BgAlert.SOURCE, "low")
         sut.silenceAll()
+
+        pass(5)
 
         assertThat(card().sound).isNull()
         assertThat(link.sent).isEmpty()
@@ -2612,6 +2614,20 @@ class AlertsImplTest : TestBase() {
         sut.raise(bgLow(raisedAt = 500L + 60 * 60_000L))
 
         assertThat(alertPlatform.screens).containsExactly("low")
+    }
+
+    @Test
+    fun `a paired phone applies a delayed dismissal while the same alarm still rings`() {
+        sut.raise(bgLow())
+        val dismissedAt = now
+        pass(20)
+        assertThat(card().sound).isEqualTo(AlarmSound.ALARM)
+
+        sut.applySharedSilence(dismissedElsewhere(minutes = 10, sentAt = dismissedAt))
+
+        assertThat(cards()).isEmpty()
+        assertThat(sut.alarmScreen.value).isNull()
+        assertThat(sut.silencedUntil(BgAlert.SOURCE, "low")).isEqualTo(minutesFromNow(10))
     }
 
     @Test
