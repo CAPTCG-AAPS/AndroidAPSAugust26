@@ -67,6 +67,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.Mock
 import org.mockito.kotlin.any
@@ -261,9 +263,13 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         assertThat(commandQueue.size()).isEqualTo(0)
     }
 
-    @Test
-    fun `a failed command returns its result and the executor clears it`() = runTest {
-        testPumpPlugin.duringBolus = { throw IllegalStateException("Test pump could not complete the command") }
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a driver failure returns its result and the executor clears the command`(throwsError: Boolean) = runTest {
+        testPumpPlugin.duringBolus = {
+            val message = "Test pump could not complete the command"
+            if (throwsError) throw Error(message) else throw IllegalStateException(message)
+        }
         lateinit var executor: CommandExecutor
         commandQueue = CommandQueueImplementation(
             aapsLogger, rxBus, text, constraintChecker, profileFunction, activePlugin, config, dateUtil,

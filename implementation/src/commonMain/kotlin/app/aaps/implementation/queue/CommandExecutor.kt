@@ -303,9 +303,9 @@ class CommandExecutor(
                                 cmd.executeAndComplete()
                             } catch (e: CancellationException) {
                                 throw e // honor coroutine cancellation (app shutdown)
-                            } catch (e: Exception) {
-                                // A pump-driver throw must not kill the loop. Complete the caller with a
-                                // failure result and carry on so the remaining queue + disconnect run.
+                            } catch (e: Throwable) {
+                                // Some drivers throw Error. Complete the caller with a failure so it
+                                // does not wait indefinitely and the executor can continue draining.
                                 aapsLogger.error(LTag.PUMPQUEUE, "Command threw during execution: " + cmd.log(), e)
                                 fabricPrivacy.logException(e)
                                 cmd.cancel(CoreUiStrings.error, success = false)
