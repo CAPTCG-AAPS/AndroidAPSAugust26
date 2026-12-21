@@ -1,6 +1,7 @@
 package app.aaps.pump.omnipod.dash.ui.compose
 
 import android.content.Context
+import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.AAPSLogger
@@ -19,15 +20,23 @@ import app.aaps.core.ui.compose.pump.PumpInfoRow
 import app.aaps.pump.omnipod.common.EventOmnipodDashPumpValuesChanged
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
 import app.aaps.pump.omnipod.common.bledriver.pod.state.OmnipodDashPodStateManager
+import app.aaps.pump.omnipod.common.bledriver.pod.state.OmnipodDashPodStateManagerImpl
+import app.aaps.pump.omnipod.common.keys.DashStringNonPreferenceKey
 import app.aaps.pump.omnipod.dash.OmnipodDashPumpPlugin
 import app.aaps.pump.omnipod.dash.R
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -35,7 +44,11 @@ import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyVararg
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.isA
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import app.aaps.core.ui.R as CoreUiR
 import app.aaps.pump.omnipod.common.R as CommonR
@@ -96,6 +109,48 @@ internal class DashOverviewViewModelTest {
         preferences, profileFunction, notificationManager, uiInteraction, config,
         aapsLogger, ch, context
     )
+
+    @Test
+    fun `discard clears the old reservoir and last bolus without a status read`() = runBlocking<Unit> {
+        val savedPod =
+            """{"activationProgress":"COMPLETED","podStatus":"RUNNING_ABOVE_MIN_VOLUME","uniqueId":123,
+                "pulsesRemaining":400,"lastBolus":{"startTime":12345,"requestedUnits":1.0,
+                "bolusUnitsRemaining":0.0,"deliveryComplete":true,"historyId":1,"bolusType":"DEFAULT"}}"""
+        whenever(preferences.getIfExists(DashStringNonPreferenceKey.PodState)).thenReturn(savedPod)
+        whenever(preferences.get(DashStringNonPreferenceKey.PodState)).thenReturn(savedPod)
+        podStateManager = OmnipodDashPodStateManagerImpl(aapsLogger, rxBus, preferences)
+        val updates = MutableSharedFlow<EventOmnipodDashPumpValuesChanged>(replay = 1)
+        whenever(rxBus.toFlow(EventOmnipodDashPumpValuesChanged::class)).thenReturn(updates)
+        doAnswer { updates.tryEmit(it.getArgument(0)); Unit }.whenever(rxBus).send(isA<EventOmnipodDashPumpValuesChanged>())
+
+        whenever(omnipodDashPumpPlugin.model()).thenReturn(PumpType.OMNIPOD_DASH)
+        whenever(rh.gs(any<Int>(), anyVararg<Any>())).thenReturn("value")
+        whenever(rh.gs(CoreUiR.string.reservoir_label)).thenReturn("Reservoir")
+        whenever(rh.gs(CoreUiR.string.last_bolus_label)).thenReturn("Last bolus")
+        whenever(rh.gs(CommonR.string.omnipod_common_overview_last_bolus)).thenReturn("Last bolus")
+        whenever(ch.insulinAmountString(any())).thenReturn("20 U")
+        whenever(ch.insulinAmountAgoString(any(), any())).thenReturn("1 U earlier")
+
+        val overview = createViewModel()
+        val before = overview.uiState.value.infoRows.filterIsInstance<PumpInfoRow>()
+        assertThat(before.single { it.label == "Reservoir" }.value).isEqualTo("20 U")
+        assertThat(before.single { it.label == "Last bolus" }.value).isEqualTo("1 U earlier")
+        val refreshed = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(2_000) {
+                overview.uiState.first { state ->
+                    state.infoRows.filterIsInstance<PumpInfoRow>().any { it.label == "Reservoir" && it.value == "-" }
+                }
+            }
+        }
+
+        overview.confirmDiscardPod()
+
+        val after = refreshed.await().infoRows.filterIsInstance<PumpInfoRow>()
+        assertThat(after.single { it.label == "Reservoir" }.value).isEqualTo("-")
+        assertThat(after.single { it.label == "Last bolus" }.value).isEqualTo("-")
+        verify(rxBus).send(isA<EventOmnipodDashPumpValuesChanged>())
+        verify(commandQueue, never()).readStatus(any())
+    }
 
     @Test
     fun preActivation_buildsPlaceholderRows_criticalPodStatus_andOffersActivate() {

@@ -987,6 +987,7 @@ class OmnipodDashPodStateManagerImpl(
     override fun reset() {
         podState = PodState()
         store()
+        rxBus.send(EventOmnipodDashPumpValuesChanged())
     }
 
     private fun store() {
