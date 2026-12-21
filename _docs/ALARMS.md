@@ -658,7 +658,9 @@ Open, with a recommendation:
 
 - Do Not Disturb: the urgent low always breaks through; the other alarms follow the existing override setting. With
   the override off an alarm makes no sound (decided 2026-10-30) and vibrates until it is answered, as one set to
-  Vibrate (2026-11-27: it stayed still after the card's one buzz of 4 s, found on the Pixel).
+  Vibrate (2026-11-27: it stayed still after the card's one buzz of 4 s, found on the Pixel). On Android,
+  the same fallback applies with the override off when the ringer is set to Silent or Vibrate or notification volume
+  is zero.
 - An alarm screen that could not open in the background is owed to the user and opens when AAPS comes to the front.
   A silence or a pause ends that (2026-11-27: the screen of a silenced alarm kept coming back, found on the Pixel).
 

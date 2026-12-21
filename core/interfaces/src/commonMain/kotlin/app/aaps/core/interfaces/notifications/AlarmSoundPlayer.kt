@@ -20,7 +20,8 @@ import app.aaps.core.interfaces.notifications.AlarmSoundPlayer.Companion.OWNER_I
  * setting, the Do Not Disturb profile decides what a stream may do: with the override off the player
  * checks Do Not Disturb itself and stays quiet, and with it on the alarm stream is heard only when the
  * profile allows alarms. Every other alarm sound on Android follows the same rule, `DoNotDisturbRule`
- * in androidMain.
+ * in androidMain. With the override off, Silent or Vibrate ringer mode or zero notification volume also triggers
+ * the vibration fallback on supported phones until [stop].
  *
  * `AlertOverrideDoNotDisturb` takes two levers to honour off Android, because iOS splits what
  * Android's alarm stream does in one. The Ring/Silent switch is answered by the audio session

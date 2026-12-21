@@ -3,6 +3,7 @@ package app.aaps.implementation.androidNotification
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -39,8 +40,8 @@ import kotlin.math.pow
  * though [play] may be invoked from any thread (e.g. NotificationManagerImpl's IO dispatcher).
  *
  * Do Not Disturb: with the override off the sound is not started while Do Not Disturb is on, see
- * [DoNotDisturbRule]; the alarm vibrates until it is stopped instead. With it on the alarm stream is used,
- * and the Do Not Disturb profile decides.
+ * [DoNotDisturbRule]. Silent and Vibrate ringer modes and zero notification volume also use the vibration fallback
+ * while the override is off. With the override on, the alarm stream is used and the Do Not Disturb profile decides.
  */
 @ContributesBinding(AppScope::class)
 @SingleIn(AppScope::class)
@@ -54,6 +55,7 @@ class AlarmSoundPlayerImpl(
 
     private val handler = Handler(Looper.getMainLooper())
     private val notificationManager get() = context.getSystemService(NotificationManager::class.java)
+    private val audioManager get() = context.getSystemService(AudioManager::class.java)
 
     // --- main-looper-confined state ---
     private var player: MediaPlayer? = null
@@ -61,8 +63,9 @@ class AlarmSoundPlayerImpl(
     private var currentOwner: String? = null
     private var currentVolumeLevel = 0
 
-    /** Whether the sound playing now breaks through Do Not Disturb (urgent low) whatever the override says. */
-    private var currentBreaksThrough = false
+    /** Whether the current sound uses the alarm stream, through the override or urgent-low behavior. */
+    private var currentOverrideDnd = false
+    private var currentVibrateOnly = false
 
     /** The phone ringtone the user chose for the sound playing now, or null: the bundled [currentSound]. */
     private var currentRingtone: String? = null
@@ -91,6 +94,7 @@ class AlarmSoundPlayerImpl(
         doStop()
         currentSound = sound
         currentOwner = ownerTag
+        currentVibrateOnly = true
         if (!startVibrationLoop()) {
             // Not offered then, but a choice may come with settings from another phone: it rings rather than stay quiet
             aapsLogger.error(LTag.CORE, "AlarmSoundPlayer: the phone cannot vibrate, the alarm plays its sound")
@@ -108,16 +112,16 @@ class AlarmSoundPlayerImpl(
     }
 
     private fun doPlay(sound: AlarmSound, ownerTag: String, breakThroughDnd: Boolean, ringtoneUri: String?) {
-        // Idempotent: a re-request of the exact same sound by the same owner while it is already playing - or vibrating
-        // in its place in Do Not Disturb - is a no-op, so the registry offering the same alarm again does not restart
-        // the volume ramp or the vibration.
-        if ((player != null || vibrating) && currentOwner == ownerTag && currentSound == sound && currentBreaksThrough == breakThroughDnd &&
-            currentRingtone == ringtoneUri
+        val overrideDnd = breakThroughDnd || preferences.get(BooleanKey.AlertOverrideDoNotDisturb)
+        val isOn = if (staysQuiet(overrideDnd)) vibrating else player != null
+        // Keep the current sound or vibration unless the request or the phone's sound mode changes.
+        if (isOn && !currentVibrateOnly && currentOwner == ownerTag && currentSound == sound &&
+            currentOverrideDnd == overrideDnd && currentRingtone == ringtoneUri
         ) return
 
         doStop()
         currentSound = sound
-        currentBreaksThrough = breakThroughDnd
+        currentOverrideDnd = overrideDnd
         currentOwner = ownerTag
         currentRingtone = ringtoneUri
         // Started at once. The start used to be deferred past the one-shot sound of the notification channel that
@@ -142,17 +146,27 @@ class AlarmSoundPlayerImpl(
         }
         player = null
         currentOwner = null
+        currentVibrateOnly = false
     }
+
+    private fun staysQuiet(overrideDnd: Boolean): Boolean =
+        DoNotDisturbRule.staysQuiet(overrideDnd, notificationManager.currentInterruptionFilter) || isMuted(overrideDnd)
+
+    private fun isMuted(overrideDnd: Boolean): Boolean =
+        !overrideDnd && vibrator(context).hasVibrator() &&
+            (audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
+                audioManager.getStreamVolume(AudioManager.STREAM_NOTIFICATION) == 0)
 
     private fun startMediaPlayer() {
         val soundRes = currentSound?.rawRes ?: return
 
         // Urgent low rings in Do Not Disturb whatever the user's override says; it plays on the alarm stream for that
-        val overrideDnd = currentBreaksThrough || preferences.get(BooleanKey.AlertOverrideDoNotDisturb)
-        if (DoNotDisturbRule.staysQuiet(overrideDnd, notificationManager.currentInterruptionFilter)) {
+        val overrideDnd = currentOverrideDnd
+        if (staysQuiet(overrideDnd)) {
             // No sound then (decided 2026-10-30), but it vibrates until it is answered, as an alarm set to Vibrate. It
             // used to stay still after the one buzz of its card, 4 s, easily missed at night (Pixel, 2026-11-27).
-            aapsLogger.debug(LTag.CORE, "AlarmSoundPlayer: Do Not Disturb is on and the override is off, the alarm only vibrates")
+            val reason = if (isMuted(overrideDnd)) "the notification stream is muted" else "Do Not Disturb is on"
+            aapsLogger.debug(LTag.CORE, "AlarmSoundPlayer: $reason and the override is off, the alarm only vibrates")
             startVibrationLoop()
             return
         }
