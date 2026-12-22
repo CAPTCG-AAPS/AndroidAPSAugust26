@@ -2,6 +2,7 @@ package app.aaps.core.nssdk.localmodel.clientcontrol
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 /**
  * The closed family of payloads a paired client can send to a master inside a
@@ -182,15 +183,17 @@ sealed class ClientControlMessage {
      * or it expires.
      * [raisedAt] names the occurrence, [until] is when it rings again if it is still there, [sentAt] the client's clock
      * when it was given; all epoch ms.
+     * [stage] describes how severe the condition was when dismissed.
      */
     @Serializable
     @SerialName("alert_silence")
     data class AlertSilence(
         val source: String,
         val key: String,
-        val raisedAt: Long,
         val until: Long,
-        val sentAt: Long
+        val sentAt: Long,
+        val stage: JsonElement? = null,
+        val raisedAt: Long? = null
     ) : ClientControlMessage()
 
     /**

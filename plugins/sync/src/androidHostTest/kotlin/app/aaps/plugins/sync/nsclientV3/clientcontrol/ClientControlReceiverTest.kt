@@ -1,5 +1,7 @@
 package app.aaps.plugins.sync.nsclientV3.clientcontrol
 
+import app.aaps.core.interfaces.alerts.AlertSeverity
+import app.aaps.core.interfaces.alerts.AlertStage
 import app.aaps.core.interfaces.alerts.Alerts
 import app.aaps.core.interfaces.alerts.BgAlert
 import app.aaps.core.interfaces.alerts.CoreAlert
@@ -62,6 +64,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -731,8 +734,10 @@ internal class ClientControlReceiverTest {
 
     // -- alert_silence: Dismiss of a BG alarm on a client (ALARMS.md, decision 21) --------------------------
 
-    private fun silence(until: Long = now + 30 * 60_000L, sentAt: Long = now, source: String = BgAlert.SOURCE) =
-        ClientControlMessage.AlertSilence(source = source, key = "low", raisedAt = now - 10 * 60_000L, until = until, sentAt = sentAt)
+    private val lowStage = AlertStage(AlertSeverity.CRITICAL, low = AlertStage.Depth(6000, 930))
+
+    private fun silence(until: Long = now + 30 * 60_000L, sentAt: Long = now, source: String = BgAlert.SOURCE, stage: JsonElement? = Json.encodeToJsonElement(AlertStage.serializer(), lowStage)) =
+        ClientControlMessage.AlertSilence(source = source, key = "glucose", until = until, sentAt = sentAt, stage = stage)
 
     private fun sharedSilences() = SharedSilence.parse(storage[StringNonKey.AlertSharedSilences.key] ?: "[]")
 
@@ -744,7 +749,7 @@ internal class ClientControlReceiverTest {
 
         sut.onSettingsDocChanged("${ClientControlPublisher.IDENTIFIER_CMD_PREFIX}alert_silence_$clientId", wrap(envelope(clientId, secret, message = silence(), counter = 5L)))
 
-        assertThat(sharedSilences().single().until).isEqualTo(now + 30 * 60_000L)
+        assertThat(sharedSilences()).containsExactly(SharedSilence(BgAlert.SOURCE, "glucose", until = now + 30 * 60_000L, sentAt = now, stage = lowStage))
         assertThat(acks).isEmpty()
     }
 
@@ -758,7 +763,7 @@ internal class ClientControlReceiverTest {
         sut.onSettingsDocChanged(identifier, wrap(envelope(clientId, secret, message = delayed, counter = 5L)))
 
         assertThat(sharedSilences()).containsExactly(
-            SharedSilence(delayed.source, delayed.key, delayed.raisedAt, delayed.until, delayed.sentAt)
+            SharedSilence(delayed.source, delayed.key, delayed.until, delayed.sentAt, stage = lowStage, raisedAt = delayed.raisedAt)
         )
     }
 
@@ -768,7 +773,7 @@ internal class ClientControlReceiverTest {
         authorizedRepository.markActive(clientId, counterReceived = 1L, now = now - 5_000L)
         val identifier = "${ClientControlPublisher.IDENTIFIER_CMD_PREFIX}alert_silence_$clientId"
         val delayed = silence(until = now + 5 * 60_000L, sentAt = now - 25 * 60_000L)
-        val newer = SharedSilence(delayed.source, delayed.key, delayed.raisedAt, now + 25 * 60_000L, now - 5 * 60_000L)
+        val newer = SharedSilence(delayed.source, delayed.key, now + 25 * 60_000L, now - 5 * 60_000L, stage = lowStage, raisedAt = delayed.raisedAt)
         storage[StringNonKey.AlertSharedSilences.key] = SharedSilence.toJson(listOf(newer))
 
         sut.onSettingsDocChanged(identifier, wrap(envelope(clientId, secret, message = delayed, counter = 5L)))
@@ -795,6 +800,8 @@ internal class ClientControlReceiverTest {
 
         sut.onSettingsDocChanged(identifier, wrap(envelope(clientId, secret, message = silence(sentAt = now + 10 * 60_000L), counter = 5L)))
         sut.onSettingsDocChanged(identifier, wrap(envelope(clientId, secret, message = silence(source = "pump"), counter = 6L)))
+        // How bad the alarm was cannot be read: it must not quiet one that is worse here
+        sut.onSettingsDocChanged(identifier, wrap(envelope(clientId, secret, message = silence(stage = JsonPrimitive("low")), counter = 7L)))
 
         assertThat(sharedSilences()).isEmpty()
     }

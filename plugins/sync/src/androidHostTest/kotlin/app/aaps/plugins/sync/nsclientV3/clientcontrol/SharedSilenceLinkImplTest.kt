@@ -1,5 +1,7 @@
 package app.aaps.plugins.sync.nsclientV3.clientcontrol
 
+import app.aaps.core.interfaces.alerts.AlertSeverity
+import app.aaps.core.interfaces.alerts.AlertStage
 import app.aaps.core.interfaces.alerts.BgAlert
 import app.aaps.core.interfaces.alerts.SharedSilence
 import app.aaps.core.interfaces.configuration.Config
@@ -19,6 +21,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mock
@@ -110,12 +113,40 @@ class SharedSilenceLinkImplTest {
 
         assertThat(sent).hasSize(inVain + 1)
         val message = sent.last() as ClientControlMessage.AlertSilence
-        val received = SharedSilence(message.source, message.key, message.raisedAt, message.until, message.sentAt)
+        val received = SharedSilence(message.source, message.key, message.until, message.sentAt, raisedAt = message.raisedAt)
         assertThat(received).isEqualTo(silence)
         masterList.value = SharedSilence.toJson(SharedSilence.merge(emptyList(), received, NOW + testScheduler.currentTime))
-        assertThat(SharedSilence.parse(masterList.value).single().isFor(BgAlert.SOURCE, "low", silence.raisedAt)).isTrue()
+        assertThat(SharedSilence.parse(masterList.value)).containsExactly(silence)
         pass(5 * 60_000L)
         assertThat(sent).hasSize(inVain + 1)
+    }
+
+    @Test
+    fun aLegacyRelayThatDiscardsTheStageDoesNotSettleTheRetry() = runTest {
+        val stage = AlertStage(AlertSeverity.CRITICAL, low = AlertStage.Depth(6000, 930))
+        val dismissal = dismissed().copy(key = "glucose", stage = stage)
+        masterReachable.value = false
+        result = ClientControlSendResult.PublishFailed("offline")
+        link().send(dismissal)
+        pass(5_000)
+        assertThat(sent).hasSize(1)
+
+        result = ClientControlSendResult.Success
+        setReachable(true)
+        val retried = sent.last() as ClientControlMessage.AlertSilence
+        assertThat(retried.raisedAt).isEqualTo(dismissal.raisedAt)
+        assertThat(Json.decodeFromJsonElement(AlertStage.serializer(), checkNotNull(retried.stage))).isEqualTo(stage)
+
+        masterList.value = SharedSilence.toJson(listOf(dismissal.copy(stage = null)))
+        val before = sent.size
+        pass(30_000)
+        assertThat(sent.size).isGreaterThan(before)
+
+        masterList.value = SharedSilence.toJson(listOf(dismissal))
+        runCurrent()
+        val confirmed = sent.size
+        pass(120_000)
+        assertThat(sent).hasSize(confirmed)
     }
 
     /** The WebSocket may live through a short gap, so the master never counts as out of reach. */

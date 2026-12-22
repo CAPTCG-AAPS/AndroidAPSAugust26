@@ -485,6 +485,9 @@ rings because of it (decided 2026-11-21: acceptable).
 
 #### Between the phones
 
+- Glucose rules share one alarm. Dismiss applies to the condition as it was shown. The alarm can ring again if
+  the condition worsens. Older phone versions can share missed-reading Dismissals, but cannot apply a shared
+  Dismiss to the consolidated glucose alarm without its severity data.
 - **Dismiss on paired phones.** Dismiss quiets the matching glucose alarm and hides its card until its usual quiet
   period ends. Protected alarms keep their quiet cards. Silence only quiets this phone and leaves its card available.
   The Dismiss button displays a phone badge when it applies to paired phones. Silence buttons share the
