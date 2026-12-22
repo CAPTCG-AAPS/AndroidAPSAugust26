@@ -412,6 +412,8 @@ rings because of it (decided 2026-11-21: acceptable).
 
 #### The rules (the master's, synced to the clients)
 
+- The glucose alarm editors show the allowed threshold, rate, or duration range. Rounded endpoints shown in mmol/L
+  are accepted and saved at the corresponding limit in mg/dL.
 - **Level rules are a list.** Any number of low and high rules. Each has a threshold, a time-of-day window (all day,
   or from and to, also across midnight: a night profile), and its severity (WARNING or CRITICAL). A level rule rings at
   the first reading past its threshold and ends by itself once BG is back past it by the end margin: the sound stops,
