@@ -3,6 +3,8 @@ package app.aaps.e2e
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -64,8 +66,7 @@ class AlarmPlaceTest : AapsInstrumentedTest() {
         // With it the alarm screen opens over any app at once, and the notification is gone before this test sees it
         displayOverOtherApps("ignore")
         device.pressHome()
-        // The process counts as in front for a moment after its last screen went
-        Thread.sleep(2_000)
+        awaitBackground()
 
         ring()
         await("the notification of the alarm") { notifications().size == 1 }
@@ -87,6 +88,14 @@ class AlarmPlaceTest : AapsInstrumentedTest() {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: error("No launch intent for ${context.packageName}")
         context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         assertThat(device.wait(Until.hasObject(By.pkg(context.packageName).depth(0)), TIMEOUT)).isTrue()
+    }
+
+    private fun awaitBackground() = await("AAPS is in the background") { !inFront() }
+
+    private fun inFront(): Boolean {
+        var started = false
+        instrumentation.runOnMainSync { started = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+        return started
     }
 
     private fun await(what: String, condition: () -> Boolean) {

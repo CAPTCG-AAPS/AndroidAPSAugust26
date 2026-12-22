@@ -2233,6 +2233,25 @@ class AlertsImplTest : TestBase() {
         assertThat(cards()).isEmpty()
     }
 
+    /** What the phone badge on the Dismiss button says has to be what Dismiss does. */
+    @Test
+    fun `Dismiss is for every phone only for a BG alarm and only with the link on`() {
+        sut.raise(bgLow())
+        val bgCard = checkNotNull(card().alertCard)
+        sut.resolve(BgAlert.SOURCE, "low")
+        sut.raise(alert())
+        val pumpCard = checkNotNull(card().alertCard)
+
+        assertThat(sut.dismissesEverywhere(BgAlert.SOURCE)).isTrue()
+        assertThat(sut.dismissesEverywhere("pump")).isFalse()
+        assertThat(bgCard.dismissesEverywhere()).isTrue()
+        assertThat(pumpCard.dismissesEverywhere()).isFalse()
+
+        link.on = false
+        assertThat(sut.dismissesEverywhere(BgAlert.SOURCE)).isFalse()
+        assertThat(bgCard.dismissesEverywhere()).isFalse()
+    }
+
     @Test
     fun `a dismissed alarm that is still there rings again after its usual time`() {
         sut.raise(bgLow())

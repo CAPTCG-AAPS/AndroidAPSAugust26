@@ -321,7 +321,7 @@ class AlertsImpl(
      * client. Only a BG alarm: every phone raises the same ones, from the same rules and readings.
      */
     private fun dismissOnOtherPhones(alert: Alert, until: Long) {
-        if (alert.source != BgAlert.SOURCE || !sharedSilenceLink().available()) return
+        if (!dismissesEverywhere(alert.source)) return
         val shared = SharedSilence(source = alert.source, key = alert.key, raisedAt = alert.raisedAt, until = until, sentAt = dateUtil.now())
         aapsLogger.info(LTag.NOTIFICATION, "Alert ${alert.source}/${alert.key} dismissed on every phone until ${dateUtil.timeString(until)}")
         // The master keeps it for its clients (its hot status doc); a client sends it to the master, which does that
@@ -588,6 +588,9 @@ class AlertsImpl(
         // After it is gone here: the other phones may be out of reach
         dismissOnOtherPhones(alert, until)
     }
+
+    /** Reaches the Nightscout client, so never called while holding [lock]. */
+    override fun dismissesEverywhere(source: String): Boolean = source == BgAlert.SOURCE && sharedSilenceLink().available()
 
     /**
      * The user answered the event of [source] and [key]: it is over. Ended here, not with [resolve]: its raiser hears of
@@ -925,6 +928,7 @@ class AlertsImpl(
             alertCard = AlertCard(
                 answers = alert.answers,
                 onDismiss = { dismiss(alert.source, alert.key) },
+                dismissesEverywhere = { dismissesEverywhere(alert.source) },
                 onOpen = if (alert.severity == AlertSeverity.INFO) null else ({ openScreen(alert.source, alert.key) }),
                 // Only a card that is no alarm on this phone: what rings has a system notification of its own, and what was
                 // silenced or paused has none

@@ -485,7 +485,8 @@ rings because of it (decided 2026-11-21: acceptable).
 
 - **Dismiss on paired phones.** Dismiss quiets the matching glucose alarm and hides its card until its usual quiet
   period ends. Protected alarms keep their quiet cards. Silence only quiets this phone and leaves its card available.
-  The previous "On every phone" checkbox was removed.
+  The Dismiss button displays a phone badge when it applies to paired phones. Silence buttons share the
+  available width and wrap their durations on narrow screens.
 - Dismiss takes effect locally immediately. With client control enabled, a paired client with the Meal Assistant
   role or higher sends Dismiss to the master over the existing `alert_silence` message. The master publishes active
   dismissals through `StringNonKey.AlertSharedSilences`. Phones match the kind and occurrence and can apply a
