@@ -2,6 +2,7 @@ package app.aaps.plugins.sync.wear
 
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.TT
+import app.aaps.core.keys.BooleanKey
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.rx.events.EventAutosensCalculationFinished
@@ -47,10 +48,13 @@ class WearPluginTest : TestBaseWithProfile() {
     private val temporaryTargets = MutableSharedFlow<List<TT>>()
     private val runningModes = MutableSharedFlow<List<RM>>()
     private val eatReminderState = MutableStateFlow<EatReminderState?>(null)
+    private val smbState = MutableStateFlow(true)
 
     @BeforeEach fun prepare() {
         rateLimit = RateLimit(dateUtil)
         whenever(eatReminder.state).thenReturn(eatReminderState)
+        whenever(preferences.observe(BooleanKey.ApsUseSmb)).thenReturn(smbState)
+        whenever(preferences.get(BooleanKey.ApsUseSmb)).thenAnswer { smbState.value }
         wearPlugin = WearPlugin(aapsLogger, rh, preferences, rxBus, context, dataHandlerMobile, dataLayerListenerServiceMobileHelper, config, BolusProgressData(ch, CoroutineScope(Dispatchers.Unconfined)), persistenceLayer, scenes, eatReminder, mock())
         whenever(persistenceLayer.observeChanges(TT::class)).thenReturn(temporaryTargets)
         whenever(persistenceLayer.observeChanges(RM::class)).thenReturn(runningModes)
@@ -154,6 +158,20 @@ class WearPluginTest : TestBaseWithProfile() {
         runCurrent()
 
         assertThat(reasons).containsExactly("EventLoopUpdateGui")
+    }
+
+
+    @Test
+    fun `changing the SMB switch requests a watch update without a glucose event`() = runTest {
+        val reasons = collectResends()
+        advanceTimeBy(5.seconds)
+        runCurrent()
+        assertThat(reasons).isEmpty()
+
+        smbState.value = false
+        advanceTimeBy(5.seconds)
+        runCurrent()
+        assertThat(reasons).containsExactly("SmbSwitchChange")
     }
 
     @Test

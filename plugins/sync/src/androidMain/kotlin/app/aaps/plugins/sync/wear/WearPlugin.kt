@@ -39,6 +39,7 @@ import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.StringKey
 import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.keys.interfaces.observeEffective
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import app.aaps.core.utils.DeferredForegroundStart
@@ -248,6 +249,8 @@ class WearPlugin(
         // running-mode complication and tile do not wait for the next loop run. A wear-side
         // change already refreshes through handleRunningModeConfirmed.
         forward(persistenceLayer.observeChanges<RM>().drop(1), "RunningModeChange")
+        // An SMB preference change can happen without a glucose reading or a loop update.
+        forward(preferences.observeEffective(BooleanKey.ApsUseSmb).drop(1), "SmbSwitchChange")
         return requests.receiveAsFlow().debounce(RESEND_DEBOUNCE)
     }
 
