@@ -117,7 +117,8 @@ class ImportExportPrefsImpl(
     private val applier: PreferenceImportApplier
 ) : ImportExportPrefs {
 
-    private var pendingExportFile: DocumentFile? = null
+    /** The name shown in the confirmation dialog. The file is created by [executeExport]. */
+    private var pendingExportName: String? = null
 
     // Compose export support — discrete steps
 
@@ -210,11 +211,11 @@ class ImportExportPrefsImpl(
             else                         -> ExportDestination.LOCAL
         }
 
-        // For LOCAL / BOTH we need a local file
+        pendingExportName = null
         if (destination != ExportDestination.CLOUD) {
             prefFileList.ensureExportDirExists()
-            val newFile = prefFileList.newPreferenceFile() ?: return null
-            pendingExportFile = newFile
+            prefFileList.ensurePreferenceDirExists() ?: return null
+            pendingExportName = prefFileList.newPreferenceFileName()
         }
 
         val (password, isExpired, isAboutToExpire) = exportPasswordDataStore.getPasswordFromDataStore()
@@ -225,8 +226,8 @@ class ImportExportPrefsImpl(
 
         val displayFileName = when (destination) {
             ExportDestination.CLOUD -> config.cloudDisplayName ?: "Cloud"
-            ExportDestination.BOTH  -> (pendingExportFile?.name ?: "unknown") + " + " + (config.cloudDisplayName ?: "Cloud")
-            ExportDestination.LOCAL -> pendingExportFile?.name ?: "unknown"
+            ExportDestination.BOTH  -> (pendingExportName ?: "unknown") + " + " + (config.cloudDisplayName ?: "Cloud")
+            ExportDestination.LOCAL -> pendingExportName ?: "unknown"
         }
 
         return ExportPreparation(
@@ -251,12 +252,12 @@ class ImportExportPrefsImpl(
         var localSuccess: Boolean? = null
         var cloudSuccess: Boolean? = null
 
-        // Local export
+        val name = pendingExportName
+        pendingExportName = null
         if (destination == ExportDestination.LOCAL || destination == ExportDestination.BOTH) {
-            val file = pendingExportFile
-            if (file != null) {
-                pendingExportFile = null
-                localSuccess = savePreferences(file, password)
+            if (name != null) {
+                val file = prefFileList.newPreferenceFile(name)
+                localSuccess = file != null && savePreferences(file, password)
                 val resultMessage = if (localSuccess) rh.gs(R.string.exported) else rh.gs(R.string.exported_failed)
                 persistenceLayer.insertPumpTherapyEventIfNewByTimestamp(
                     therapyEvent = TE.asSettingsExport(error = resultMessage),
@@ -440,7 +441,7 @@ class ImportExportPrefsImpl(
     private fun exportToNewLocalFile(password: String): Boolean =
         try {
             prefFileList.ensureExportDirExists()
-            val file = prefFileList.newPreferenceFile()
+            val file = prefFileList.newPreferenceFile(prefFileList.newPreferenceFileName())
             file != null && savePreferences(file, password)
         } catch (e: CancellationException) {
             throw e

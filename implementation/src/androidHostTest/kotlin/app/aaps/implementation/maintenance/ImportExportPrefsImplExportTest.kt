@@ -34,6 +34,8 @@ import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -64,6 +66,53 @@ class ImportExportPrefsImplExportTest : TestBaseWithProfile() {
         whenever(rh.gs(any<Int>())).thenReturn("msg")
         whenever(preferences.get(BooleanNonKey.ExportSettingsLocalEnabled)).thenReturn(false)
         whenever(preferences.get(BooleanNonKey.ExportSettingsCloudEnabled)).thenReturn(false)
+    }
+
+    @Test
+    fun cancelingAnExportLeavesNoBackupFile() {
+        prepareManualExport()
+
+        assertThat(sut.prepareExport()?.fileName).isEqualTo("first.json")
+
+        verify(prefFileList, never()).newPreferenceFile(any())
+    }
+
+    @Test
+    fun confirmingAfterCancelingCreatesOnlyTheNewlyConfirmedFile() = runTest {
+        prepareManualExport()
+        val file = mock<DocumentFile>()
+        whenever(prefFileList.newPreferenceFile("second.json")).thenReturn(file)
+        whenever(sp.getAll()).thenReturn(emptyMap<String, Any>())
+        whenever(config.FLAVOR).thenReturn("full")
+        whenever(config.VERSION_NAME).thenReturn("test")
+        whenever(config.currentDeviceModelString).thenReturn("test device")
+        whenever(preferences.get(StringKey.GeneralInstanceName)).thenReturn("Test instance")
+
+        assertThat(sut.prepareExport()?.fileName).isEqualTo("first.json")
+        assertThat(sut.prepareExport()?.fileName).isEqualTo("second.json")
+        verify(prefFileList, never()).newPreferenceFile(any())
+
+        assertThat(sut.executeExport(PASSWORD)).isEqualTo(ExportResult(localSuccess = true))
+
+        verify(prefFileList, never()).newPreferenceFile("first.json")
+        verify(prefFileList).newPreferenceFile("second.json")
+        verify(encryptedPrefsFormat).savePreferences(eq(file), any(), eq(PASSWORD))
+    }
+
+    @Test
+    fun aFileThatCannotBeCreatedAfterConfirmationIsReportedAsFailure() = runTest {
+        prepareManualExport()
+        assertThat(sut.prepareExport()?.fileName).isEqualTo("first.json")
+
+        assertThat(sut.executeExport(PASSWORD)).isEqualTo(ExportResult(localSuccess = false))
+        verify(prefFileList).newPreferenceFile("first.json")
+    }
+
+    private fun prepareManualExport() {
+        whenever(preferences.get(BooleanNonKey.ExportSettingsLocalEnabled)).thenReturn(true)
+        whenever(prefFileList.ensurePreferenceDirExists()).thenReturn(mock<DocumentFile>())
+        whenever(prefFileList.newPreferenceFileName()).thenReturn("first.json", "second.json")
+        whenever(exportPasswordDataStore.getPasswordFromDataStore()).thenReturn(Triple("", false, false))
     }
 
     /** It used to start the upload in the background and report success before the upload ran. */
@@ -104,7 +153,8 @@ class ImportExportPrefsImplExportTest : TestBaseWithProfile() {
         withTimeout(10_000) {
             val provider = cloudOnly()
             whenever(preferences.get(BooleanNonKey.ExportSettingsLocalEnabled)).thenReturn(true)
-            whenever(prefFileList.newPreferenceFile()).thenReturn(mock<DocumentFile>())
+            whenever(prefFileList.newPreferenceFileName()).thenReturn("settings.json")
+            whenever(prefFileList.newPreferenceFile("settings.json")).thenReturn(mock<DocumentFile>())
             whenever(sp.getAll()).thenReturn(emptyMap<String, Any>())
             whenever(config.FLAVOR).thenReturn("full")
             whenever(config.VERSION_NAME).thenReturn("test")

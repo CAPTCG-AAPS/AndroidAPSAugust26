@@ -149,14 +149,19 @@ class LocalImportExportPrefs(
 
     // ----- Export -----
 
+    private var pendingExportName: String? = null
+
     /**
      * The name is generated once and carried, not generated again at write time.
      *
      * Both used to call `newExportName`, seconds apart, so the confirmation dialog could name a file
      * that did not match the one on disk - the names carry a timestamp to the second.
      */
-    override fun prepareExport(): ExportPreparation =
-        ExportPreparation(fileName = files.newExportName(config.FLAVOR), cachedPassword = null)
+    override fun prepareExport(): ExportPreparation {
+        val name = files.newExportName(config.FLAVOR)
+        pendingExportName = name
+        return ExportPreparation(fileName = name, cachedPassword = null)
+    }
 
     /**
      * Writes the export to wherever the user chose, which may be both places.
@@ -165,13 +170,16 @@ class LocalImportExportPrefs(
      * written is not a failed export, and saying so would send someone looking for a backup they
      * already have; the other way round matters just as much.
      */
-    override suspend fun executeExport(password: String): ExportResult =
-        exportSettings(password, unattended = false)
+    override suspend fun executeExport(password: String): ExportResult {
+        val name = pendingExportName
+        pendingExportName = null
+        return exportSettings(password, unattended = false, localName = name)
+    }
 
     override suspend fun exportSharedPreferencesNonInteractive(password: String): ExportResult =
         exportSettings(password, unattended = true)
 
-    private suspend fun exportSettings(password: String, unattended: Boolean): ExportResult {
+    private suspend fun exportSettings(password: String, unattended: Boolean, localName: String? = null): ExportResult {
         val exportConfig = getExportConfig()
         val toLocal = exportConfig.settingsLocal
         val toCloud = exportConfig.settingsCloud && (unattended || exportConfig.isCloudActive)
@@ -183,7 +191,7 @@ class LocalImportExportPrefs(
                 return ExportResult(localSuccess = if (toLocal) false else null, cloudSuccess = if (toCloud) false else null)
             }
 
-        val localSuccess = if (toLocal) writeContents(files.newExportName(config.FLAVOR), contents) else null
+        val localSuccess = if (toLocal) writeContents(localName ?: files.newExportName(config.FLAVOR), contents) else null
         val cloudSuccess = when {
             !toCloud -> null
             !exportConfig.isCloudActive -> false
