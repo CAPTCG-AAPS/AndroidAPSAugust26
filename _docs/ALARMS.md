@@ -32,7 +32,7 @@ How a pump alert works is in `PUMP_DESIGN.md` (sections 2 and 8). How a CGM rais
 | Card | What Android shows |
 |---|---|
 | URGENT with a sound | A **silent** notification on an alarm channel. The sound comes from `AlarmSoundPlayer`, with a rising volume, so the user is not alerted twice for one alarm |
-| Any other card | Shown in the tray when "raise urgent alarms as Android notification" (`BooleanKey.AlertUrgentAsAndroidNotification`, on by default) is on **and** the card has no buttons, **at any level**. A card with buttons is answered in the app |
+| Any other card | Shown in the tray when "Show AAPS cards in the Android notification bar" (`BooleanKey.AlertCardsInNotificationBar`, on by default) is on **and** the card has no buttons, **at any level**. A card with buttons is answered in the app |
 
 **A card in the tray makes a sound.** The tray channel `AndroidAPS-Overview` is created with HIGH importance and no
 `setSound(null)`, and the notification has priority MAX: the phone plays its default notification sound and shows a
@@ -146,6 +146,8 @@ Alerts keep their three severities: CRITICAL, WARNING, INFO. The list of cards h
   Dismiss of a glucose alarm goes to paired phones. Silence and swipes affect the phone that owns the notification or
   is connected to the watch. A protected alarm keeps a quiet card after Dismiss and rings again when its quiet time
   ends if the condition persists. On Android, a ringing alarm moves between the alarm screen and its notification.
+  The Android notification-bar setting controls cards without action buttons. Ringing alarms have their own notification.
+  The switch appears only on Android and uses the existing saved preference key.
 - **Scheduled alerts: ring at a time, unless cancelled before.** The platform books it in advance (a local
   notification on iOS, `AlarmManager` on Android), so it rings also when the app cannot run. It replaces four
   mechanisms of their own: `IosMissedReadingAlarm`, the eat reminder alarms, the automation reminder
@@ -578,8 +580,9 @@ body, not in the alert settings.
   channel is deleted. Only IMPORTANT cards go to the tray: an URGENT card is an alert, which has its own channels.
   The new channel has DEFAULT importance, so it does not pop up either; a pop-up is for alerts. The alarm channels
   stay HIGH.
-- The setting "raise urgent alarms as Android notification" then means "show important cards in the tray", and is
-  named so.
+- The setting "Show AAPS cards in the Android notification bar" then shows only the important cards in the tray. Its
+  name changed on 2026-12-20 (it was "Raise urgent alarms as Android notifications"), when it already touched no alert
+  that rings.
 - `ToastUtils` has one user left (DanaRS) and goes with it.
 
 ### Order of work
