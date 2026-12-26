@@ -211,8 +211,27 @@ interface O5PodStateManager {
         /** Original treatment type for a temp basal whose reply may be lost. */
         val tempBasalType: PumpSync.TemporaryBasalType? = null,
         val requestedBasalProgram: BasalProgram? = null,
-        val basalTimeZoneOffset: Int? = null
+        val basalTimeZoneOffset: Int? = null,
+        /** Pulses already attributed to this bolus by status replies and saved with the pending command. */
+        val accountedBolusPulses: Int = 0
     ) : Serializable {
+
+        internal fun withActiveBolusProgress(response: DefaultStatusResponse): PendingDoseCommand {
+            if (type != PendingDoseType.BOLUS || isBasalCorrection ||
+                !response.podStatus.isRunning() || !response.deliveryStatus.bolusDeliveringActive()
+            ) return this
+            val sequenceMatches = sequenceNumber?.let {
+                (it.toInt() and 0xf) == response.sequenceNumberOfLastProgrammingCommand.toInt()
+            } == true
+            if (!confirmedByStatus && !sequenceMatches) return this
+            val requested = requestedUnits ?: return this
+            if (!requested.isFinite() || requested <= 0.0) return this
+            val requestedPulses = Math.round(requested / PodConstants.POD_PULSE_BOLUS_UNITS)
+            val remaining = response.bolusPulsesRemaining.toInt()
+            if (remaining.toLong() !in 0L..requestedPulses) return this
+            val delivered = (requestedPulses - remaining).toInt()
+            return copy(confirmedByStatus = true, accountedBolusPulses = maxOf(accountedBolusPulses, delivered))
+        }
 
         internal fun matchesBolusStop(podSequence: Short?): Boolean =
             type == PendingDoseType.BOLUS && podSequence != null &&
@@ -498,6 +517,12 @@ class InMemoryO5PodStateManager : O5PodStateManager {
         val previousUpdate = lastStatusResponseReceived
         val now = System.currentTimeMillis()
         totalPulsesDelivered = response.totalPulsesDelivered
+        pendingDoseCommand?.let { pending ->
+            val updated = pending.withActiveBolusProgress(response)
+            val delta = updated.accountedBolusPulses - pending.accountedBolusPulses
+            if (delta > 0) cumulativeBolusPulsesDelivered = ((cumulativeBolusPulsesDelivered ?: 0) + delta).toShort()
+            pendingDoseCommand = updated
+        }
         basalExpected = nextBasalExpected(previousUpdate, now)
         podStatus = response.podStatus
         deliveryStatus = response.deliveryStatus
@@ -560,7 +585,9 @@ class InMemoryO5PodStateManager : O5PodStateManager {
     override fun completeBolus(startedAt: Long, requestedUnits: Double, deliveredUnits: Double, deliveredPulses: Short?) {
         val alreadyCompleted = lastBolusStartTime == startedAt && lastBolusDeliveredUnits != null
         if (!alreadyCompleted && deliveredPulses != null) {
-            cumulativeBolusPulsesDelivered = ((cumulativeBolusPulsesDelivered ?: 0) + deliveredPulses).toShort()
+            val accounted = pendingDoseCommand?.takeIf { it.startedAt == startedAt }?.accountedBolusPulses ?: 0
+            val remainder = (deliveredPulses - accounted).coerceAtLeast(0)
+            cumulativeBolusPulsesDelivered = ((cumulativeBolusPulsesDelivered ?: 0) + remainder).toShort()
         }
         lastBolusStartTime = startedAt
         lastBolusRequestedUnits = requestedUnits

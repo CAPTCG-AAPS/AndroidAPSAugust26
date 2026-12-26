@@ -195,6 +195,32 @@ class PersistedO5PodStateManagerTest : TestBase() {
     }
 
     @Test
+    fun `an active reply does not credit unrelated or invalid progress or basal corrections as bolus`() {
+        val pending = O5PodStateManager.PendingDoseCommand(
+            type = O5PodStateManager.PendingDoseType.BOLUS,
+            requestedUnits = 1.5,
+            startedAt = 1_000L,
+            sequenceNumber = 4
+        )
+        val cases = listOf(
+            pending to "1D58003F2804000463FF", // Unconfirmed and different programming sequence.
+            pending to "1D58003F201F000463FF", // 31 remaining for a 30-pulse bolus.
+            pending.copy(isBasalCorrection = true) to "1D58003F2004000463FF"
+        )
+        for ((dose, frame) in cases) {
+            newManager().apply {
+                cumulativeBolusPulsesDelivered = 0
+                pendingDoseCommand = dose
+                updateFromDefaultStatusResponse(DefaultStatusResponse(hexToBytes(frame)))
+            }
+
+            val restored = newManager()
+            assertThat(restored.cumulativeBolusPulsesDelivered).isEqualTo(0.toShort())
+            assertThat(restored.pendingDoseCommand).isEqualTo(dose)
+        }
+    }
+
+    @Test
     fun `completeBolus does not add pulses twice`() {
         val manager = newManager()
         manager.cumulativeBolusPulsesDelivered = 10

@@ -381,11 +381,18 @@ class PersistedO5PodStateManager @Inject constructor(
         }
     }
 
+    @Synchronized
     override fun updateFromDefaultStatusResponse(response: DefaultStatusResponse) {
         val previousUpdate = podState.lastStatusResponseReceived
         val now = System.currentTimeMillis()
         logBasalTracking {
             podState.totalPulsesDelivered = response.totalPulsesDelivered
+            podState.pendingDoseCommand?.let { pending ->
+                val updated = pending.withActiveBolusProgress(response)
+                val delta = updated.accountedBolusPulses - pending.accountedBolusPulses
+                if (delta > 0) podState.cumulativeBolusPulsesDelivered = ((podState.cumulativeBolusPulsesDelivered ?: 0) + delta).toShort()
+                podState.pendingDoseCommand = updated
+            }
             podState.basalExpected = nextBasalExpected(previousUpdate, now)
             podState.podStatus = response.podStatus
             podState.deliveryStatus = response.deliveryStatus
@@ -458,8 +465,10 @@ class PersistedO5PodStateManager @Inject constructor(
     override fun completeBolus(startedAt: Long, requestedUnits: Double, deliveredUnits: Double, deliveredPulses: Short?) {
         val alreadyCompleted = podState.lastBolusStartTime == startedAt && podState.lastBolusDeliveredUnits != null
         if (!alreadyCompleted && deliveredPulses != null) {
+            val accounted = podState.pendingDoseCommand?.takeIf { it.startedAt == startedAt }?.accountedBolusPulses ?: 0
+            val remainder = (deliveredPulses - accounted).coerceAtLeast(0)
             podState.cumulativeBolusPulsesDelivered =
-                ((podState.cumulativeBolusPulsesDelivered ?: 0) + deliveredPulses).toShort()
+                ((podState.cumulativeBolusPulsesDelivered ?: 0) + remainder).toShort()
         }
         podState.lastBolusStartTime = startedAt
         podState.lastBolusRequestedUnits = requestedUnits

@@ -895,8 +895,9 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         sequenceNumber = sequenceNumber
     )
 
-    @Test
-    fun `the first status after restart counts a stopped bolus as bolus`() = runBlocking<Unit> {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `the first status after restart accounts for delivered bolus pulses`(stillRunning: Boolean) = runBlocking<Unit> {
         var savedState: String? = null
         whenever(preferences.put(eq(O5StringNonPreferenceKey.PodState), any())).thenAnswer {
             savedState = it.getArgument(1)
@@ -922,7 +923,7 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         val restored = PersistedO5PodStateManager(aapsLogger, preferences, cipher)
         assertThat(restored.pendingDoseCommand).isEqualTo(pending)
         assertThat(restored.totalPulsesDelivered).isEqualTo(100.toShort())
-        val reply = DefaultStatusResponse("1D18003F2804000463FF".hexToByteArray())
+        var reply = DefaultStatusResponse((if (stillRunning) "1D58003F2004000463FF" else "1D18003F2804000463FF").hexToByteArray())
         whenever(bleManager.connect()).thenReturn(Observable.empty())
         whenever(pumpSync.expectedPumpState()).thenReturn(noRunningTempBasal())
         whenever(bleManager.sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))).thenAnswer {
@@ -930,17 +931,32 @@ class O5PumpPluginTest : TestBaseWithProfile() {
             Observable.just<PodEvent>(PodEvent.ResponseReceived(it.getArgument<Command>(0), reply))
         }
 
-        createPlugin(restored).getPumpStatus("First status after restart")
+        val driver = createPlugin(restored)
+        driver.getPumpStatus("First status after restart")
 
         assertThat(restored.totalPulsesDelivered).isEqualTo(126.toShort())
         assertThat(restored.cumulativeBolusPulsesDelivered).isEqualTo(26.toShort())
         assertThat(restored.basalPulsesDelivered).isEqualTo(100.toShort())
+        if (stillRunning) {
+            val saved = PersistedO5PodStateManager(aapsLogger, preferences, cipher)
+            assertThat(saved.pendingDoseCommand?.accountedBolusPulses).isEqualTo(26)
+            assertThat(saved.cumulativeBolusPulsesDelivered).isEqualTo(26.toShort())
+            verify(pumpSync, never()).syncBolusWithPumpId(any<Long>(), any(), any(), any<Long>(), any(), any<String>())
+
+            driver.getPumpStatus("Repeated active bolus reply")
+            assertThat(restored.cumulativeBolusPulsesDelivered).isEqualTo(26.toShort())
+
+            reply = DefaultStatusResponse("1D1800412000000463FF".hexToByteArray())
+            driver.getPumpStatus("Bolus completion")
+            assertThat(restored.cumulativeBolusPulsesDelivered).isEqualTo(30.toShort())
+            assertThat(restored.basalPulsesDelivered).isEqualTo(100.toShort())
+        }
         assertThat(restored.pendingDoseCommand).isNull()
         verify(pumpSync).syncBolusWithPumpId(
-            eq(pending.startedAt), argThat<PumpInsulin> { kotlin.math.abs(cU - 1.3) < 1e-9 },
+            eq(pending.startedAt), argThat<PumpInsulin> { kotlin.math.abs(cU - if (stillRunning) 1.5 else 1.3) < 1e-9 },
             eq(BS.Type.NORMAL), eq(pending.startedAt), eq(PumpType.OMNIPOD_5), eq("12345")
         )
-        verify(bleManager).sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))
+        verify(bleManager, times(if (stillRunning) 3 else 1)).sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))
     }
 
     @Test
