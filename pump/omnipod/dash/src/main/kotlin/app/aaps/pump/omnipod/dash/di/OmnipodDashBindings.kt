@@ -39,9 +39,8 @@ object OmnipodDashBindings {
     @SingleIn(AppScope::class)
     fun provideBleDeviceManager(
         context: Context,
-        aapsLogger: AAPSLogger,
-        preferences: Preferences
-    ): BleDeviceManager = LegacyBleDeviceManager(context, aapsLogger, preferences)
+        aapsLogger: AAPSLogger
+    ): BleDeviceManager = LegacyBleDeviceManager(context, aapsLogger)
 
     @Provides
     @SingleIn(AppScope::class)

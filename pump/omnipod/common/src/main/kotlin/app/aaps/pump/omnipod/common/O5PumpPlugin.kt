@@ -1964,9 +1964,7 @@ class O5PumpPlugin @Inject constructor(
     // -- preference screen ------------------------------------------------------------------
 
     /**
-     * Mirrors `OmnipodDashPumpPlugin.getPreferenceScreenContent`'s grouping, minus
-     * [DashBooleanPreferenceKey.UseBonding] - O5 does not honour it, so offering the toggle
-     * would be a control that silently does nothing.
+     * Mirrors the notification settings grouping in the Dash driver.
      *
      * Without this the O5 alert and beep preferences were read at runtime but had no screen to
      * set them from, so they were stuck at their defaults.

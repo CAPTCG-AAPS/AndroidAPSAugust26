@@ -1,5 +1,10 @@
 package app.aaps.pump.omnipod.dash.driver
 
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.SharedPreferences
+import app.aaps.pump.omnipod.common.bledriver.comm.legacy.LegacyBleDeviceManager
 import app.aaps.pump.omnipod.common.bledriver.comm.Ids
 import app.aaps.pump.omnipod.common.bledriver.comm.OmnipodDashBleManagerImpl
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.BusyException
@@ -74,7 +79,6 @@ class OmnipodDashBleManagerTest {
         whenever(podState.successfulConnections).thenReturn(3)
         whenever(podState.increaseEapAkaSequenceNumber()).thenReturn(firstSqn)
         whenever(deviceManager.isBluetoothAvailable()).thenReturn(true)
-        whenever(deviceManager.ensureBondedIfRequired(address)).thenReturn(true)
         whenever(connectionFactory.createConnection(address)).thenReturn(connection)
         whenever(connection.connectionState()).thenReturn(NotConnected)
         whenever(connection.session).thenReturn(session)
@@ -98,7 +102,6 @@ class OmnipodDashBleManagerTest {
         assertThat(ids.firstValue.myId.toLong()).isEqualTo(OmnipodDashBleManagerImpl.CONTROLLER_ID.toLong())
         assertThat(ids.firstValue.podId.toLong()).isEqualTo(123456L)
         verify(connectionFactory).createConnection(address)
-        verify(deviceManager).ensureBondedIfRequired(address)
     }
 
     @Test
@@ -229,21 +232,28 @@ class OmnipodDashBleManagerTest {
 
         manager.connect(1000).test().assertError(ConnectException::class.java).assertNotComplete()
 
-        verify(deviceManager, never()).ensureBondedIfRequired(any())
         verifyNoInteractions(connectionFactory)
         whenever(deviceManager.isBluetoothAvailable()).thenReturn(true)
         assertConnected(manager.connect(1000).test())
     }
 
     @Test
-    fun `failed bonding prevents connecting and allows a retry`() {
-        whenever(deviceManager.ensureBondedIfRequired(address)).thenReturn(false)
+    fun `Dash connects without bonding when the old preference is enabled`() {
+        val context = mock<Context>()
+        val saved = mock<SharedPreferences>()
+        val bluetoothManager = mock<BluetoothManager>()
+        val adapter = mock<BluetoothAdapter>()
+        whenever(context.getSharedPreferences(any(), eq(Context.MODE_PRIVATE))).thenReturn(saved)
+        whenever(saved.getBoolean("AAPS.Omnipod.Dash.use_bonding", false)).thenReturn(true)
+        whenever(context.getSystemService(Context.BLUETOOTH_SERVICE)).thenReturn(bluetoothManager)
+        whenever(bluetoothManager.adapter).thenReturn(adapter)
+        val legacyDeviceManager = LegacyBleDeviceManager(context, mock())
+        val dash = OmnipodDashBleManagerImpl(mock(), podState, mock(), connectionFactory, legacyDeviceManager)
 
-        manager.connect(1000).test().assertError(ConnectException::class.java).assertNotComplete()
+        assertConnected(dash.connect(1_000).test())
 
-        verifyNoInteractions(connectionFactory)
-        whenever(deviceManager.ensureBondedIfRequired(address)).thenReturn(true)
-        assertConnected(manager.connect(1000).test())
+        verify(connectionFactory).createConnection(address)
+        verifyNoInteractions(adapter, saved)
     }
 
     @Test

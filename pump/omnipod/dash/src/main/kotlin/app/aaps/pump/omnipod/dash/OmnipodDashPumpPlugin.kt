@@ -1773,14 +1773,6 @@ class OmnipodDashPumpPlugin(
                     OmnipodBooleanPreferenceKey.SoundUncertainBolusNotification,
                     DashBooleanPreferenceKey.SoundDeliverySuspendedNotification
                 )
-            ),
-            // Advanced subscreen
-            PreferenceSubScreenDef(
-                key = "omnipod_dash_advanced",
-                titleResId = app.aaps.core.ui.R.string.advanced_settings_title,
-                items = listOf(
-                    DashBooleanPreferenceKey.UseBonding
-                )
             )
         ),
         icon = pluginDescription.icon

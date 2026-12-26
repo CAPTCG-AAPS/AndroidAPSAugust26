@@ -3,7 +3,6 @@ package app.aaps.pump.omnipod.common.bledriver.comm
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Context
-import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.FailedToConnectException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.PairingException
 import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.device.BleDeviceManager
@@ -22,7 +21,6 @@ import app.aaps.pump.omnipod.common.bledriver.pod.response.Response
 import app.aaps.pump.omnipod.common.bledriver.pod.security.SecureO5RegistrationStorage
 import app.aaps.pump.omnipod.common.bledriver.pod.state.O5PodStateManager
 import app.aaps.pump.omnipod.common.bledriver.pod.util.P256KeyGenerator
-import app.aaps.pump.omnipod.common.keys.DashBooleanPreferenceKey
 import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.AfterEach
@@ -75,20 +73,17 @@ class O5BleManagerImplTest {
     }
 
     @Test
-    fun `Omnipod 5 connects without requesting a bond with Dash bonding enabled`() {
+    fun `Omnipod 5 connects without requesting a bond`() {
         alreadyConnectedPod()
-        val preferences = mock<Preferences>()
         val context = mock<Context>()
         val bluetoothManager = mock<BluetoothManager>()
         val adapter = mock<BluetoothAdapter>()
-        whenever(preferences.get(DashBooleanPreferenceKey.UseBonding)).thenReturn(true)
         whenever(context.getSystemService(Context.BLUETOOTH_SERVICE)).thenReturn(bluetoothManager)
         whenever(bluetoothManager.adapter).thenReturn(adapter)
-        val deviceManager = spy(LegacyBleDeviceManager(context, aapsLogger, preferences))
+        val deviceManager = spy(LegacyBleDeviceManager(context, aapsLogger))
 
         newManager(deviceManager).connect(timeoutMs = 1_000).test().assertComplete().assertNoErrors()
 
-        verify(deviceManager, never()).ensureBondedIfRequired(any())
         verify(adapter, never()).getRemoteDevice(any<String>())
     }
 
@@ -241,7 +236,6 @@ class O5BleManagerImplTest {
         manager.removeBond()
 
         verify(bleDeviceManager).removeBondIfPresent("AA:BB:CC:DD:EE:FF")
-        verify(bleDeviceManager, never()).removeBond(any())
     }
 
     @Test
