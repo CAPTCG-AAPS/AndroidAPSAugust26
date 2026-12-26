@@ -16,6 +16,7 @@ import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventProfileChangeRequested
 import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.BolusType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.BasalProgram
 import app.aaps.pump.omnipod.common.bledriver.pod.state.CommandConfirmed
 import app.aaps.pump.omnipod.common.bledriver.pod.state.OmnipodDashPodStateManager
@@ -132,6 +133,37 @@ class OmnipodDashCommandConfirmationTest {
         verifyBlocking(pumpSync) { syncStopTemporaryBasalWithPumpId(eq(CREATED_AT), eq(HISTORY_ID), eq(PumpType.OMNIPOD_DASH), any(), any()) }
         verifyBlocking(commandQueue, timeout(2_000)) { customCommand(any<CommandDisableSuspendAlerts>()) }
     }
+
+    @Test
+    fun `confirmed cancellation persists bolus completion`() = runBlocking<Unit> {
+        givenHistoryEntry(OmnipodCommandType.CANCEL_BOLUS)
+        val bolus = runningBolus()
+        whenever(podStateManager.lastBolus).thenReturn(bolus)
+        whenever(podStateManager.markLastBolusComplete()).thenReturn(bolus.copy(deliveryComplete = true))
+
+        sut.handleCommandConfirmation(confirmation(success = true))
+
+        verify(podStateManager).markLastBolusComplete()
+    }
+
+    @Test
+    fun `a pod fault persists bolus completion`() = runBlocking<Unit> {
+        whenever(podStateManager.isPodKaput).thenReturn(true)
+        whenever(pumpSync.expectedPumpState()).thenReturn(PumpSync.PumpState(null, null, null, null, "test"))
+        givenHistoryEntry(OmnipodCommandType.SET_BOLUS)
+        val bolus = runningBolus()
+        whenever(podStateManager.lastBolus).thenReturn(bolus)
+        whenever(podStateManager.markLastBolusComplete()).thenReturn(bolus.copy(deliveryComplete = true))
+
+        sut.checkPodKaput().blockingAwait()
+
+        verify(podStateManager).markLastBolusComplete()
+    }
+
+    private fun runningBolus() = OmnipodDashPodStateManager.LastBolus(
+        startTime = CREATED_AT, requestedUnits = 2.0, bolusUnitsRemaining = 1.0, deliveryComplete = false, historyId = HISTORY_ID,
+        bolusType = BolusType.BASAL_CORRECTION
+    )
 
     private fun givenHistoryEntry(commandType: OmnipodCommandType) {
         whenever(history.getById(HISTORY_ID)).thenReturn(

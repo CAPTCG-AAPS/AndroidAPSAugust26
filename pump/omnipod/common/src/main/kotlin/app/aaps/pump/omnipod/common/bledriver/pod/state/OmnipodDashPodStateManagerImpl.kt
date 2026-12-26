@@ -514,6 +514,7 @@ class OmnipodDashPodStateManagerImpl(
             historyId = historyId,
             bolusType = bolusType
         )
+        store()
     }
 
     @Synchronized
@@ -522,6 +523,7 @@ class OmnipodDashPodStateManagerImpl(
 
         lastBolus?.run {
             this.deliveryComplete = true
+            store()
         }
             ?: logger.error(LTag.PUMP, "Trying to mark null bolus as complete")
 

@@ -387,7 +387,7 @@ class OmnipodDashPumpPlugin(
             .andThen(checkPodKaput())
     }
 
-    private fun checkPodKaput(): Completable = rxCompletable(Dispatchers.IO) {
+    internal fun checkPodKaput(): Completable = rxCompletable(Dispatchers.IO) {
         if (podStateManager.isPodKaput) {
             val tbr = pumpSync.expectedPumpState().temporaryBasal
             if (tbr == null || tbr.rate != 0.0) {
@@ -402,10 +402,9 @@ class OmnipodDashPumpPlugin(
                     pumpSerial = serialNumber()
                 )
             }
-            podStateManager.lastBolus?.run {
-                if (!deliveryComplete) {
-                    val deliveredUnits = markComplete()
-                    deliveryComplete = true
+            if (podStateManager.lastBolus?.deliveryComplete == false) {
+                podStateManager.markLastBolusComplete()?.run {
+                    val deliveredUnits = requestedUnits - bolusUnitsRemaining
                     bolusType.toBolusInfoBolusType()?.let { bolusInfoType ->
                         val bolusHistoryEntry = history.getById(historyId)
                         val sync = pumpSync.syncBolusWithPumpId(
@@ -1635,8 +1634,8 @@ class OmnipodDashPumpPlugin(
 
             OmnipodCommandType.CANCEL_BOLUS           -> {
                 if (confirmation.success) {
-                    podStateManager.lastBolus?.run {
-                        val deliveredUnits = markComplete()
+                    podStateManager.markLastBolusComplete()?.run {
+                        val deliveredUnits = requestedUnits - bolusUnitsRemaining
                         if (deliveredUnits < 0) {
                             aapsLogger.error(LTag.PUMP, "Negative delivered units!!! $deliveredUnits")
                             return
