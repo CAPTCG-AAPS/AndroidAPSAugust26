@@ -19,6 +19,11 @@ class PackageConfig(
     fun sensorForPackage(packageName: String): SourceSensor =
         packageToSensor[packageName] ?: SourceSensor.UNKNOWN
 
+    // Only this AiDEX package prefixes a fresh reading. Keep this rule with the parser so older
+    // cached CGM catalogs can still supply the supported package and sensor.
+    fun textPrefixForPackage(packageName: String): String? =
+        if (packageName == "com.microtech.aidexx" && isSupportedPackage(packageName)) "刚刚" else null
+
     /** Configured interval in ms for the package, or [default] if missing/invalid. */
     fun intervalForPackage(packageName: String, default: Long): Long =
         packageToIntervalMs[packageName] ?: default
