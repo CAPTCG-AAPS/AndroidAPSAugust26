@@ -1,9 +1,14 @@
 package app.aaps.pump.omnipod.common.bledriver.comm
 
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.FailedToConnectException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.PairingException
 import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.device.BleDeviceManager
 import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.session.BleConnection
+import app.aaps.pump.omnipod.common.bledriver.comm.legacy.LegacyBleDeviceManager
 import app.aaps.pump.omnipod.common.bledriver.comm.legacy.O5BleConnectionFactory
 import app.aaps.pump.omnipod.common.bledriver.comm.pair.O5RegistrationData
 import app.aaps.pump.omnipod.common.bledriver.comm.session.CommandReceiveSuccess
@@ -17,13 +22,16 @@ import app.aaps.pump.omnipod.common.bledriver.pod.response.Response
 import app.aaps.pump.omnipod.common.bledriver.pod.security.SecureO5RegistrationStorage
 import app.aaps.pump.omnipod.common.bledriver.pod.state.O5PodStateManager
 import app.aaps.pump.omnipod.common.bledriver.pod.util.P256KeyGenerator
+import app.aaps.pump.omnipod.common.keys.DashBooleanPreferenceKey
 import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.spy
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -45,9 +53,9 @@ class O5BleManagerImplTest {
     private val secureO5RegistrationStorage = mock<SecureO5RegistrationStorage>()
     private val p256KeyGenerator = P256KeyGenerator()
 
-    private fun newManager() = O5BleManagerImpl(
+    private fun newManager(deviceManager: BleDeviceManager = bleDeviceManager) = O5BleManagerImpl(
         aapsLogger, podState, bleConnectionFactory,
-        bleDeviceManager, secureO5RegistrationStorage, p256KeyGenerator
+        deviceManager, secureO5RegistrationStorage, p256KeyGenerator
     )
 
     private val podAddress = "AA:BB:CC:DD:EE:FF"
@@ -60,11 +68,28 @@ class O5BleManagerImplTest {
         whenever(podState.bluetoothAddress).thenReturn(podAddress)
         whenever(podState.controllerId).thenReturn(42L)
         whenever(bleDeviceManager.isBluetoothAvailable()).thenReturn(true)
-        whenever(bleDeviceManager.ensureBondedIfRequired(podAddress)).thenReturn(true)
         whenever(conn.connectionState()).thenReturn(Connected)
         whenever(conn.session).thenReturn(session)
         whenever(bleConnectionFactory.create(podAddress, 42L)).thenReturn(conn)
         return session
+    }
+
+    @Test
+    fun `Omnipod 5 connects without requesting a bond with Dash bonding enabled`() {
+        alreadyConnectedPod()
+        val preferences = mock<Preferences>()
+        val context = mock<Context>()
+        val bluetoothManager = mock<BluetoothManager>()
+        val adapter = mock<BluetoothAdapter>()
+        whenever(preferences.get(DashBooleanPreferenceKey.UseBonding)).thenReturn(true)
+        whenever(context.getSystemService(Context.BLUETOOTH_SERVICE)).thenReturn(bluetoothManager)
+        whenever(bluetoothManager.adapter).thenReturn(adapter)
+        val deviceManager = spy(LegacyBleDeviceManager(context, aapsLogger, preferences))
+
+        newManager(deviceManager).connect(timeoutMs = 1_000).test().assertComplete().assertNoErrors()
+
+        verify(deviceManager, never()).ensureBondedIfRequired(any())
+        verify(adapter, never()).getRemoteDevice(any<String>())
     }
 
     @Test
@@ -205,17 +230,18 @@ class O5BleManagerImplTest {
 
         manager.removeBond()
 
-        verify(bleDeviceManager, never()).removeBondIfPresent(org.mockito.kotlin.any())
+        verify(bleDeviceManager, never()).removeBondIfPresent(any())
     }
 
     @Test
-    fun `removeBond delegates to the device manager with the pod's bluetoothAddress`() {
+    fun `legacy bond removal bypasses the Dash preference gate and uses the saved pod address`() {
         whenever(podState.bluetoothAddress).thenReturn("AA:BB:CC:DD:EE:FF")
         val manager = newManager()
 
         manager.removeBond()
 
         verify(bleDeviceManager).removeBondIfPresent("AA:BB:CC:DD:EE:FF")
+        verify(bleDeviceManager, never()).removeBond(any())
     }
 
     @Test

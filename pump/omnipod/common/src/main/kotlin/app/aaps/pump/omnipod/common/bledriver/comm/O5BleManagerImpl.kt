@@ -199,9 +199,6 @@ class O5BleManagerImpl @Inject constructor(
                 if (!bleDeviceManager.isBluetoothAvailable()) {
                     throw ConnectException("Bluetooth not available")
                 }
-                if (!bleDeviceManager.ensureBondedIfRequired(podAddress)) {
-                    throw ConnectException("Bluetooth not available or bonding failed")
-                }
 
                 val conn = connection ?: connectionForExistingPod(podAddress)
                 connection = conn
