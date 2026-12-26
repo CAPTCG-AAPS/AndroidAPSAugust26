@@ -5,6 +5,8 @@ import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.pump.omnipod.common.ui.wizard.compose.ActivationType
+import app.aaps.pump.omnipod.common.ui.wizard.compose.OmnipodOverviewEvent
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventPumpStatusChanged
 import app.aaps.core.interfaces.rx.events.EventQueueChanged
@@ -137,6 +139,25 @@ internal class O5OverviewViewModelTest {
 
         val btQualityRow = state.infoRows.filterIsInstance<PumpInfoRow>().first { it.label == "BT quality" }
         assertThat(btQualityRow.value).contains("8/10")
+    }
+
+    @Test
+    fun patchChangeDeactivatesTheCurrentPodThenStartsNewActivation() {
+        whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.COMPLETED)
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.patchChangeEvent()).isEqualTo(OmnipodOverviewEvent.StartDeactivation)
+
+        whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.NOT_STARTED)
+        assertThat(viewModel.patchChangeEvent()).isEqualTo(OmnipodOverviewEvent.StartActivation(ActivationType.LONG))
+    }
+
+    @Test
+    fun patchChangeResumesAPartiallyActivatedPod() {
+        whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.PRIME_COMPLETED)
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.patchChangeEvent()).isEqualTo(OmnipodOverviewEvent.StartActivation(ActivationType.SHORT))
     }
 
     @ParameterizedTest

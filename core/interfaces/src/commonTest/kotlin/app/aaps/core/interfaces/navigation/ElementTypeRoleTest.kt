@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 class ElementTypeRoleTest {
 
     private val mealAssistant = setOf(
-        ElementType.INSULIN, ElementType.CARBS, ElementType.BOLUS_WIZARD, ElementType.QUICK_WIZARD, ElementType.TREATMENT
+        ElementType.INSULIN, ElementType.AFREZZA, ElementType.CARBS, ElementType.BOLUS_WIZARD, ElementType.QUICK_WIZARD, ElementType.TREATMENT
     )
 
     private val caregiver = setOf(

@@ -346,12 +346,21 @@ class O5OverviewViewModel(
 
     private fun onActivatePodClicked() {
         viewModelScope.launch {
-            val type = if (podStateManager.activationProgress.isAtLeast(ActivationProgress.PRIME_COMPLETED)) {
-                ActivationType.SHORT
-            } else {
-                ActivationType.LONG
-            }
-            _events.tryEmit(OmnipodOverviewEvent.StartActivation(type))
+            _events.tryEmit(OmnipodOverviewEvent.StartActivation(activationType()))
+        }
+    }
+
+    private fun activationType(): ActivationType =
+        if (podStateManager.activationProgress.isAtLeast(ActivationProgress.PRIME_COMPLETED)) ActivationType.SHORT else ActivationType.LONG
+
+    fun patchChangeEvent(): OmnipodOverviewEvent {
+        val paired = podStateManager.bluetoothAddress != null || podStateManager.ltk != null
+        val status = podStateManager.podStatus
+        val activationFailed = podStateManager.alarmType != null || status == PodStatus.ALARM || status?.isActivationTimeExceeded() == true
+        return if (podStateManager.activationProgress == ActivationProgress.COMPLETED || (paired && activationFailed)) {
+            OmnipodOverviewEvent.StartDeactivation
+        } else {
+            OmnipodOverviewEvent.StartActivation(activationType())
         }
     }
 

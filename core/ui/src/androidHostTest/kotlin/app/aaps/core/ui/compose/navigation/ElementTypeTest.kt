@@ -75,6 +75,7 @@ class ElementTypeTest {
             ElementType.TEMP_BASAL,
             ElementType.EXTENDED_BOLUS,
             ElementType.CANNULA_CHANGE,
+            ElementType.PATCH_CHANGE,
             ElementType.FILL
         )
         expectedBolusProtected.forEach { type ->

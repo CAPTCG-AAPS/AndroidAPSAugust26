@@ -9,6 +9,8 @@ import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.pump.omnipod.common.ui.wizard.compose.ActivationType
+import app.aaps.pump.omnipod.common.ui.wizard.compose.OmnipodOverviewEvent
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventPumpStatusChanged
 import app.aaps.core.interfaces.rx.events.EventQueueChanged
@@ -213,6 +215,27 @@ internal class DashOverviewViewModelTest {
         val deactivate = state.managementActions.first { it.label == "Deactivate pod" }
         assertThat(deactivate.visible).isTrue()
         assertThat(deactivate.enabled).isTrue()
+    }
+
+    @Test
+    fun patchChangeDeactivatesTheCurrentPodThenStartsNewActivation() {
+        val viewModel = createViewModel()
+        whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.COMPLETED)
+        whenever(podStateManager.isActivationCompleted).thenReturn(true)
+
+        assertThat(viewModel.patchChangeEvent()).isEqualTo(OmnipodOverviewEvent.StartDeactivation)
+
+        whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.NOT_STARTED)
+        whenever(podStateManager.isActivationCompleted).thenReturn(false)
+        assertThat(viewModel.patchChangeEvent()).isEqualTo(OmnipodOverviewEvent.StartActivation(ActivationType.LONG))
+    }
+
+    @Test
+    fun patchChangeResumesAPartiallyActivatedPod() {
+        val viewModel = createViewModel()
+        whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.PRIME_COMPLETED)
+
+        assertThat(viewModel.patchChangeEvent()).isEqualTo(OmnipodOverviewEvent.StartActivation(ActivationType.SHORT))
     }
 
     @ParameterizedTest

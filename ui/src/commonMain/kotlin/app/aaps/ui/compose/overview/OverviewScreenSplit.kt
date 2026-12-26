@@ -204,6 +204,7 @@ fun OverviewScreenSplit(
                         cannulaStatus = statusState.cannulaStatus,
                         batteryStatus = statusState.batteryStatus,
                         showFill = statusState.showFill,
+                        showPatchChange = statusState.showPatchChange,
                         showPumpBatteryChange = statusState.showPumpBatteryChange,
                         commandsAllowed = commandsAllowed,
                         onNavigate = onNavigate,

@@ -1,5 +1,7 @@
 package app.aaps.pump.omnipod.dash
 
+import app.aaps.core.interfaces.pump.PatchPump
+import app.aaps.core.interfaces.pump.PendingPatchChange
 import android.os.Handler
 import android.os.HandlerThread
 import androidx.annotation.VisibleForTesting
@@ -144,11 +146,12 @@ class OmnipodDashPumpPlugin(
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
         .mainType(PluginType.PUMP)
-        .composeContent { _ ->
+        .composeContent { plugin ->
             OmnipodDashComposeContent(
                 pluginName = rh.gs(R.string.omnipod_dash_name),
                 protectionCheck = protectionCheck,
-                blePreCheck = blePreCheck
+                blePreCheck = blePreCheck,
+                pendingPatchChange = (plugin as OmnipodDashPumpPlugin).pendingPatchChange
             )
         }
         .icon(IcPluginOmnipod)
@@ -158,7 +161,11 @@ class OmnipodDashPumpPlugin(
         DashStringNonPreferenceKey.entries,
     aapsLogger, rh, preferences, commandQueue, notificationManager
 ),
-    Pump, OmnipodDash, OwnDatabasePlugin {
+    Pump, OmnipodDash, OwnDatabasePlugin, PatchPump {
+
+    internal val pendingPatchChange = PendingPatchChange()
+
+    override fun requestPatchChange() = pendingPatchChange.request()
 
     @Volatile var bolusCanceled = false
     @Volatile var bolusDeliveryInProgress = false

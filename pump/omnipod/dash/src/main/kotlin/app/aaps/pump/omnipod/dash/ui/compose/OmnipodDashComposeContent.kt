@@ -1,5 +1,6 @@
 package app.aaps.pump.omnipod.dash.ui.compose
 
+import app.aaps.core.interfaces.pump.PendingPatchChange
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
@@ -24,7 +25,8 @@ import app.aaps.core.ui.R as CoreUiR
 class OmnipodDashComposeContent(
     private val pluginName: String,
     private val protectionCheck: ProtectionCheck,
-    private val blePreCheck: BlePreCheck
+    private val blePreCheck: BlePreCheck,
+    private val pendingPatchChange: PendingPatchChange
 ) : ComposablePluginContent {
 
     @Composable
@@ -37,6 +39,9 @@ class OmnipodDashComposeContent(
         OmnipodComposeHost(
             pluginName = pluginName,
             blePreCheck = blePreCheck,
+            protectionCheck = protectionCheck,
+            pendingPatchChange = pendingPatchChange,
+            patchChangeEvent = overviewViewModel::patchChangeEvent,
             setToolbarConfig = setToolbarConfig,
             onNavigateBack = onNavigateBack,
             onSettings = onSettings,

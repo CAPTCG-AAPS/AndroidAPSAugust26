@@ -22,6 +22,9 @@ import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
 import app.aaps.core.ui.compose.metroViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.aaps.core.interfaces.protection.ProtectionCheck
+import app.aaps.core.interfaces.protection.ProtectionResult
+import app.aaps.core.interfaces.pump.PendingPatchChange
+import app.aaps.pump.omnipod.common.ui.wizard.compose.OmnipodWizardStep
 import app.aaps.core.interfaces.pump.BlePreCheck
 import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.ui.compose.ComposablePluginContent
@@ -33,6 +36,7 @@ import app.aaps.core.ui.compose.pump.KeepScreenOnEffect
 import app.aaps.core.ui.compose.pump.PumpOverviewScreen
 import app.aaps.pump.omnipod.common.R
 import app.aaps.pump.omnipod.common.bledriver.comm.pair.O5RegistrationData
+import app.aaps.pump.omnipod.common.ui.ImportResult
 import app.aaps.pump.omnipod.common.ui.O5CredentialImportScreen
 import app.aaps.pump.omnipod.common.ui.O5CredentialImportViewModel
 import app.aaps.pump.omnipod.common.ui.wizard.compose.ActivationType
@@ -54,7 +58,8 @@ class OmnipodO5ComposeContent(
     private val protectionCheck: ProtectionCheck,
     private val blePreCheck: BlePreCheck,
     private val rh: ResourceHelper,
-    private val bleManager: O5BleManager
+    private val bleManager: O5BleManager,
+    private val pendingPatchChange: PendingPatchChange
 ) : ComposablePluginContent {
 
     @Composable
@@ -68,6 +73,7 @@ class OmnipodO5ComposeContent(
 
         var showWizard by remember { mutableStateOf(false) }
         var showCredentials by remember { mutableStateOf(false) }
+        var activationAfterImport by remember { mutableStateOf<OmnipodOverviewEvent.StartActivation?>(null) }
         var wizardActivationType by remember { mutableStateOf<ActivationType?>(null) }
         var isDeactivation by remember { mutableStateOf(false) }
 
@@ -78,6 +84,53 @@ class OmnipodO5ComposeContent(
         var showErrorDialog by remember { mutableStateOf(false) }
         var errorTitle by remember { mutableStateOf("") }
         var errorMessage by remember { mutableStateOf("") }
+        var changingPatch by remember { mutableStateOf(false) }
+        var nextActivation by remember { mutableStateOf<OmnipodOverviewEvent.StartActivation?>(null) }
+
+        fun startActivation(event: OmnipodOverviewEvent.StartActivation) {
+            if (O5RegistrationData.pickControllerId == 0L) {
+                activationAfterImport = event
+                showCredentials = true
+            } else {
+                wizardActivationType = event.activationType
+                isDeactivation = false
+                showWizard = true
+            }
+        }
+
+        fun startDeactivation() {
+            isDeactivation = true
+            showWizard = true
+        }
+
+        fun withBolusProtection(action: () -> Unit) {
+            protectionCheck.requestProtection(ProtectionCheck.Protection.BOLUS) { result ->
+                if (result == ProtectionResult.GRANTED) action()
+            }
+        }
+
+        LaunchedEffect(pendingPatchChange) {
+            while (true) {
+                pendingPatchChange.take()
+                if (showWizard || showCredentials) continue
+                when (val event = overviewViewModel.patchChangeEvent()) {
+                    is OmnipodOverviewEvent.StartActivation -> startActivation(event)
+                    OmnipodOverviewEvent.StartDeactivation -> {
+                        changingPatch = true
+                        startDeactivation()
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        LaunchedEffect(nextActivation) {
+            nextActivation?.let {
+                nextActivation = null
+                startActivation(it)
+            }
+        }
+
 
         val overviewNavIcon: @Composable () -> Unit = {
             IconButton(onClick = onNavigateBack) {
@@ -99,20 +152,9 @@ class OmnipodO5ComposeContent(
         LaunchedEffect(overviewViewModel) {
             overviewViewModel.events.collect { event ->
                 when (event) {
-                    is OmnipodOverviewEvent.StartActivation         -> {
-                        if (O5RegistrationData.pickControllerId == 0L) {
-                            showCredentials = true
-                        } else {
-                            wizardActivationType = event.activationType
-                            isDeactivation = false
-                            showWizard = true
-                        }
-                    }
+                    is OmnipodOverviewEvent.StartActivation         -> withBolusProtection { startActivation(event) }
 
-                    is OmnipodOverviewEvent.StartDeactivation       -> {
-                        isDeactivation = true
-                        showWizard = true
-                    }
+                    is OmnipodOverviewEvent.StartDeactivation       -> withBolusProtection { startDeactivation() }
 
                     is OmnipodOverviewEvent.ShowHistory             -> Unit // O5 has no history feature
 
@@ -122,7 +164,7 @@ class OmnipodO5ComposeContent(
                         showDialog = true
                     }
 
-                    is OmnipodOverviewEvent.ConfirmDiscardPod       -> {
+                    is OmnipodOverviewEvent.ConfirmDiscardPod       -> withBolusProtection {
                         dialogTitle = event.title
                         dialogMessage = event.message
                         showDiscardConfirm = true
@@ -162,30 +204,48 @@ class OmnipodO5ComposeContent(
         when {
             showWizard      -> {
                 KeepScreenOnEffect()
-                BlePreCheckHost(blePreCheck = blePreCheck, onFailed = { showWizard = false })
-
-                val wizardExtras = remember(bleManager) {
-                    MutableCreationExtras().apply { set(O5OmnipodWizardViewModel.BleManagerKey, bleManager) }
-                }
-                val wizardViewModel: O5OmnipodWizardViewModel = viewModel(
-                    factory = LocalMetroViewModelFactory.current ?: platformMetroViewModelFactory(),
-                    extras = wizardExtras
-                )
-                val wizardReady by wizardViewModel.ready.collectAsStateWithLifecycle()
-                LaunchedEffect(wizardReady, isDeactivation, wizardActivationType) {
-                    if (!wizardReady) return@LaunchedEffect
-                    if (isDeactivation) {
-                        wizardViewModel.initializeDeactivation()
-                    } else {
-                        wizardActivationType?.let { wizardViewModel.initializeActivation(it) }
+                var bleReady by remember { mutableStateOf(false) }
+                BlePreCheckHost(
+                    blePreCheck = blePreCheck,
+                    onReady = { bleReady = true },
+                    onFailed = {
+                        showWizard = false
+                        changingPatch = false
                     }
-                }
-
-                OmnipodWizardScreen(
-                    viewModel = wizardViewModel,
-                    onFinish = { showWizard = false },
-                    setToolbarConfig = setToolbarConfig
                 )
+                if (bleReady) {
+                    val wizardExtras = remember(bleManager) {
+                        MutableCreationExtras().apply { set(O5OmnipodWizardViewModel.BleManagerKey, bleManager) }
+                    }
+                    val wizardViewModel: O5OmnipodWizardViewModel = viewModel(
+                        factory = LocalMetroViewModelFactory.current ?: platformMetroViewModelFactory(),
+                        extras = wizardExtras
+                    )
+                    val wizardReady by wizardViewModel.ready.collectAsStateWithLifecycle()
+                    LaunchedEffect(wizardReady, isDeactivation, wizardActivationType) {
+                        if (!wizardReady) return@LaunchedEffect
+                        if (isDeactivation) {
+                            wizardViewModel.initializeDeactivation()
+                        } else {
+                            wizardActivationType?.let { wizardViewModel.initializeActivation(it) }
+                        }
+                    }
+
+                    OmnipodWizardScreen(
+                        viewModel = wizardViewModel,
+                        onFinish = {
+                            showWizard = false
+                            if (changingPatch) {
+                                changingPatch = false
+                                val step = wizardViewModel.currentStep.value
+                                if (step == OmnipodWizardStep.POD_DEACTIVATED || step == OmnipodWizardStep.POD_DISCARDED) {
+                                    nextActivation = overviewViewModel.patchChangeEvent() as? OmnipodOverviewEvent.StartActivation
+                                }
+                            }
+                        },
+                        setToolbarConfig = setToolbarConfig
+                    )
+                }
             }
 
             showCredentials -> {
@@ -194,7 +254,10 @@ class OmnipodO5ComposeContent(
                         ToolbarConfig(
                             title = rh.gs(R.string.omnipod_5_name),
                             navigationIcon = {
-                                IconButton(onClick = { showCredentials = false }) {
+                                IconButton(onClick = {
+                                    activationAfterImport = null
+                                    showCredentials = false
+                                }) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(app.aaps.core.ui.R.string.back))
                                 }
                             },
@@ -203,6 +266,15 @@ class OmnipodO5ComposeContent(
                     )
                 }
                 val credentialViewModel: O5CredentialImportViewModel = metroViewModel()
+                val importResult by credentialViewModel.importResult.collectAsStateWithLifecycle()
+                LaunchedEffect(importResult) {
+                    val activation = activationAfterImport
+                    if (importResult is ImportResult.Success && activation != null) {
+                        activationAfterImport = null
+                        showCredentials = false
+                        startActivation(activation)
+                    }
+                }
                 O5CredentialImportScreen(viewModel = credentialViewModel)
             }
 

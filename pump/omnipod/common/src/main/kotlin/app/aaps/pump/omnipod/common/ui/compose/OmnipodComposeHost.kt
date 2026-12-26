@@ -18,7 +18,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import app.aaps.core.interfaces.protection.ProtectionCheck
+import app.aaps.core.interfaces.protection.ProtectionResult
 import app.aaps.core.interfaces.pump.BlePreCheck
+import app.aaps.core.interfaces.pump.PendingPatchChange
+import app.aaps.pump.omnipod.common.ui.wizard.compose.OmnipodWizardStep
 import app.aaps.core.ui.compose.ToolbarConfig
 import app.aaps.core.ui.compose.dialogs.OkCancelDialog
 import app.aaps.core.ui.compose.dialogs.OkDialog
@@ -39,6 +43,9 @@ import app.aaps.core.ui.R as CoreUiR
 fun OmnipodComposeHost(
     pluginName: String,
     blePreCheck: BlePreCheck,
+    protectionCheck: ProtectionCheck,
+    pendingPatchChange: PendingPatchChange,
+    patchChangeEvent: () -> OmnipodOverviewEvent,
     setToolbarConfig: (ToolbarConfig) -> Unit,
     onNavigateBack: () -> Unit,
     onSettings: (() -> Unit)?,
@@ -61,6 +68,52 @@ fun OmnipodComposeHost(
     var showErrorDialog by remember { mutableStateOf(false) }
     var errorTitle by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf("") }
+    var changingPatch by remember { mutableStateOf(false) }
+    var nextActivation by remember { mutableStateOf<OmnipodOverviewEvent.StartActivation?>(null) }
+
+    fun startActivation(event: OmnipodOverviewEvent.StartActivation) {
+        if (activationNeedsExtraContent()) {
+            showExtraContent = true
+        } else {
+            wizardActivationType = event.activationType
+            isDeactivation = false
+            showWizard = true
+        }
+    }
+
+    fun startDeactivation() {
+        isDeactivation = true
+        showWizard = true
+    }
+
+    fun withBolusProtection(action: () -> Unit) {
+        protectionCheck.requestProtection(ProtectionCheck.Protection.BOLUS) { result ->
+            if (result == ProtectionResult.GRANTED) action()
+        }
+    }
+
+    LaunchedEffect(pendingPatchChange) {
+        while (true) {
+            pendingPatchChange.take()
+            if (showWizard || showExtraContent) continue
+            when (val event = patchChangeEvent()) {
+                is OmnipodOverviewEvent.StartActivation -> startActivation(event)
+                OmnipodOverviewEvent.StartDeactivation -> {
+                    changingPatch = true
+                    startDeactivation()
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    LaunchedEffect(nextActivation) {
+        nextActivation?.let {
+            nextActivation = null
+            startActivation(it)
+        }
+    }
+
 
     val overviewNavIcon: @Composable () -> Unit = {
         IconButton(onClick = onNavigateBack) {
@@ -96,20 +149,9 @@ fun OmnipodComposeHost(
     LaunchedEffect(overviewEvents) {
         overviewEvents.collect { event ->
             when (event) {
-                is OmnipodOverviewEvent.StartActivation         -> {
-                    if (activationNeedsExtraContent()) {
-                        showExtraContent = true
-                    } else {
-                        wizardActivationType = event.activationType
-                        isDeactivation = false
-                        showWizard = true
-                    }
-                }
+                is OmnipodOverviewEvent.StartActivation         -> withBolusProtection { startActivation(event) }
 
-                is OmnipodOverviewEvent.StartDeactivation       -> {
-                    isDeactivation = true
-                    showWizard = true
-                }
+                is OmnipodOverviewEvent.StartDeactivation       -> withBolusProtection { startDeactivation() }
 
                 is OmnipodOverviewEvent.ShowHistory             -> {
                     if (historyContent != null) showExtraContent = true
@@ -121,7 +163,7 @@ fun OmnipodComposeHost(
                     showDialog = true
                 }
 
-                is OmnipodOverviewEvent.ConfirmDiscardPod        -> {
+                is OmnipodOverviewEvent.ConfirmDiscardPod        -> withBolusProtection {
                     dialogTitle = event.title
                     dialogMessage = event.message
                     showDiscardConfirm = true
@@ -164,7 +206,10 @@ fun OmnipodComposeHost(
             KeepScreenOnEffect()
             // The wizard uses Bluetooth, so it starts only after the check has passed
             var bleReady by remember { mutableStateOf(false) }
-            BlePreCheckHost(blePreCheck = blePreCheck, onReady = { bleReady = true }, onFailed = { showWizard = false })
+            BlePreCheckHost(blePreCheck = blePreCheck, onReady = { bleReady = true }, onFailed = {
+                showWizard = false
+                changingPatch = false
+            })
             if (bleReady) {
                 val viewModel = wizardViewModel()
                 val wizardReady by viewModel.ready.collectAsStateWithLifecycle()
@@ -178,7 +223,16 @@ fun OmnipodComposeHost(
                 }
                 OmnipodWizardScreen(
                     viewModel = viewModel,
-                    onFinish = { showWizard = false },
+                    onFinish = {
+                        showWizard = false
+                        if (changingPatch) {
+                            changingPatch = false
+                            val step = viewModel.currentStep.value
+                            if (step == OmnipodWizardStep.POD_DEACTIVATED || step == OmnipodWizardStep.POD_DISCARDED) {
+                                nextActivation = patchChangeEvent() as? OmnipodOverviewEvent.StartActivation
+                            }
+                        }
+                    },
                     setToolbarConfig = setToolbarConfig
                 )
             }

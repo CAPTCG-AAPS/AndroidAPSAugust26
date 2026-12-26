@@ -1,5 +1,7 @@
 package app.aaps.pump.omnipod.common
 
+import app.aaps.core.interfaces.pump.PatchPump
+import app.aaps.core.interfaces.pump.PendingPatchChange
 import androidx.annotation.VisibleForTesting
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.data.model.BS
@@ -165,13 +167,14 @@ class O5PumpPlugin @Inject constructor(
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
         .mainType(PluginType.PUMP)
-        .composeContent { _ ->
+        .composeContent { plugin ->
             OmnipodO5ComposeContent(
                 pluginName = rh.gs(R.string.omnipod_5_name),
                 protectionCheck = protectionCheck,
                 blePreCheck = blePreCheck,
                 rh = rh,
-                bleManager = bleManager
+                bleManager = bleManager,
+                pendingPatchChange = (plugin as O5PumpPlugin).pendingPatchChange
             )
         }
         .icon(IcPluginOmnipod)
@@ -179,7 +182,11 @@ class O5PumpPlugin @Inject constructor(
         .description(TextRef.AndroidRes(R.string.omnipod_5_pump_description)),
     ownPreferences = OmnipodBooleanPreferenceKey.entries + OmnipodIntPreferenceKey.entries + DashBooleanPreferenceKey.entries + O5IntentKey.entries,
     aapsLogger, rh, preferences, commandQueue, notificationManager
-), Pump {
+), Pump, PatchPump {
+
+    internal val pendingPatchChange = PendingPatchChange()
+
+    override fun requestPatchChange() = pendingPatchChange.request()
 
     /** Scopes the alert-preference observer started in [onStart]; cancelled in [onStop]. */
     private var scope: CoroutineScope? = null
