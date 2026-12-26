@@ -39,6 +39,7 @@ import app.aaps.core.interfaces.queue.SmbPause
 import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventProfileChangeRequested
+import app.aaps.core.interfaces.rx.events.EventQueueChanged
 import app.aaps.core.interfaces.smsCommunicator.SmsCommunicator
 import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.interfaces.utils.DateUtil
@@ -49,6 +50,7 @@ import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.objects.constraints.ConstraintObject
 import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.core.ui.CoreUiStrings
+import app.aaps.core.ui.compose.pump.PumpCommunicationStatus
 import app.aaps.implementation.profile.ProfileSwitchSilentGate
 import app.aaps.shared.tests.TestBaseWithProfile
 import app.aaps.shared.tests.generatedTextResolver
@@ -2026,6 +2028,26 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
 
         assertThat(result!!.success).isFalse()
         assertThat(result.cancelled).isFalse()
+    }
+
+    @Test
+    fun `the pump screen clears its queue text after a connection timeout`() = runTest {
+        whenever(rh.gs(app.aaps.core.ui.R.string.read_status)).thenReturn("READSTATUS %s")
+        val screen = PumpCommunicationStatus(rxBus, commandQueue, text, backgroundScope)
+        backgroundScope.launch { commandQueue.readStatus("test") }
+        runCurrent()
+
+        // The executor announces the queued command before attempting to connect.
+        rxBus.send(EventQueueChanged())
+        runCurrent()
+        assertThat(screen.queueStatus()?.text).isEqualTo("READSTATUS test")
+
+        // The executor calls this when the pump connection times out.
+        commandQueue.clear()
+        runCurrent()
+
+        assertThat(commandQueue.size()).isEqualTo(0)
+        assertThat(screen.queueStatus()).isNull()
     }
 
     // region stuck command alarm (#5209)
