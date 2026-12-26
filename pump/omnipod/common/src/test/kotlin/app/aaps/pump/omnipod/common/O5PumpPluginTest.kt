@@ -43,7 +43,11 @@ import app.aaps.pump.omnipod.common.bledriver.pod.definition.O5_FIXED_NONCE
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ProgramReminder
 import app.aaps.pump.omnipod.common.bledriver.pod.state.InMemoryO5PodStateManager
+import app.aaps.pump.omnipod.common.bledriver.pod.security.O5RegistrationCipher
 import app.aaps.pump.omnipod.common.bledriver.pod.state.O5PodStateManager
+import app.aaps.pump.omnipod.common.bledriver.pod.state.PersistedO5PodStateManager
+import app.aaps.pump.omnipod.common.bledriver.pod.state.basalPulsesDelivered
+import app.aaps.pump.omnipod.common.keys.O5StringNonPreferenceKey
 import app.aaps.pump.omnipod.common.keys.OmnipodBooleanPreferenceKey
 import app.aaps.pump.omnipod.common.queue.command.CommandDeactivatePod
 import app.aaps.pump.omnipod.common.queue.command.CommandDeliverBasalCorrection
@@ -890,6 +894,54 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         startedAt = 1_000L,
         sequenceNumber = sequenceNumber
     )
+
+    @Test
+    fun `the first status after restart counts a stopped bolus as bolus`() = runBlocking<Unit> {
+        var savedState: String? = null
+        whenever(preferences.put(eq(O5StringNonPreferenceKey.PodState), any())).thenAnswer {
+            savedState = it.getArgument(1)
+            Unit
+        }
+        whenever(preferences.getIfExists(O5StringNonPreferenceKey.PodState)).thenAnswer { savedState }
+        whenever(preferences.get(O5StringNonPreferenceKey.PodState)).thenAnswer { savedState.orEmpty() }
+        val cipher = mock<O5RegistrationCipher>()
+        whenever(cipher.encrypt(any())).thenReturn("test-key")
+        whenever(cipher.decrypt("test-key")).thenReturn(byteArrayOf(1))
+
+        val baseline = DefaultStatusResponse("1D1800320000000463FF".hexToByteArray())
+        val pending = pendingBolus(sequenceNumber = 4).copy(requestedUnits = 1.5, bolusStopSequences = listOf(5))
+        PersistedO5PodStateManager(aapsLogger, preferences, cipher).apply {
+            podId = 12345L
+            ltk = byteArrayOf(1)
+            activationProgress = ActivationProgress.COMPLETED
+            cumulativeBolusPulsesDelivered = 0
+            updateFromDefaultStatusResponse(baseline)
+            pendingDoseCommand = pending
+        }
+
+        val restored = PersistedO5PodStateManager(aapsLogger, preferences, cipher)
+        assertThat(restored.pendingDoseCommand).isEqualTo(pending)
+        assertThat(restored.totalPulsesDelivered).isEqualTo(100.toShort())
+        val reply = DefaultStatusResponse("1D18003F2804000463FF".hexToByteArray())
+        whenever(bleManager.connect()).thenReturn(Observable.empty())
+        whenever(pumpSync.expectedPumpState()).thenReturn(noRunningTempBasal())
+        whenever(bleManager.sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))).thenAnswer {
+            restored.updateFromDefaultStatusResponse(reply)
+            Observable.just<PodEvent>(PodEvent.ResponseReceived(it.getArgument<Command>(0), reply))
+        }
+
+        createPlugin(restored).getPumpStatus("First status after restart")
+
+        assertThat(restored.totalPulsesDelivered).isEqualTo(126.toShort())
+        assertThat(restored.cumulativeBolusPulsesDelivered).isEqualTo(26.toShort())
+        assertThat(restored.basalPulsesDelivered).isEqualTo(100.toShort())
+        assertThat(restored.pendingDoseCommand).isNull()
+        verify(pumpSync).syncBolusWithPumpId(
+            eq(pending.startedAt), argThat<PumpInsulin> { kotlin.math.abs(cU - 1.3) < 1e-9 },
+            eq(BS.Type.NORMAL), eq(pending.startedAt), eq(PumpType.OMNIPOD_5), eq("12345")
+        )
+        verify(bleManager).sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))
+    }
 
     @Test
     fun `an uncertain bolus the pod never received records no insulin`() {
