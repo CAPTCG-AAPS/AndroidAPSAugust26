@@ -109,6 +109,21 @@ internal class NSDeviceStatusHandlerTest {
         verify(nsClientV3Plugin, never()).bumpDevicestatusHeartbeat(any())
     }
 
+    @Test
+    fun `pump freshness uses the pump read time from Nightscout`() {
+        val lastRead = "2026-12-01T12:00:00Z"
+        val uploadedAt = "2026-12-01T12:20:00Z"
+        val lastReadMillis = Instant.parse(lastRead).toEpochMilliseconds()
+        whenever(dateUtil.fromISODateString(lastRead)).thenReturn(lastReadMillis)
+        whenever(dateUtil.fromISODateString(uploadedAt)).thenReturn(Instant.parse(uploadedAt).toEpochMilliseconds())
+
+        sut.handleNewData(arrayOf(NSDeviceStatus(createdAt = uploadedAt, pump = NSDeviceStatus.Pump(clock = lastRead))))
+
+        val pumpData = argumentCaptor<ProcessedDeviceStatusData.PumpData>()
+        verify(processedDeviceStatusData).pumpData = pumpData.capture()
+        assertThat(pumpData.firstValue.clock).isEqualTo(lastReadMillis)
+    }
+
     /** created_at absent/unparseable but the numeric `date` (ms) is set → fall back to it. */
     @Test
     fun bumpsWithDateWhenCreatedAtAbsent() {
