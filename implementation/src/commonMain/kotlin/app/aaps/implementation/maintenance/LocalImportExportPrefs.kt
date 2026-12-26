@@ -38,8 +38,11 @@ import app.aaps.implementation.maintenance.formats.PrefsTransfer
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration
 
 /**
  * Exporting and importing AAPS settings, for every platform that keeps its exports in a folder.
@@ -162,16 +165,32 @@ class LocalImportExportPrefs(
      * written is not a failed export, and saying so would send someone looking for a backup they
      * already have; the other way round matters just as much.
      */
-    override suspend fun executeExport(password: String): ExportResult {
-        val config = getExportConfig()
+    override suspend fun executeExport(password: String): ExportResult =
+        exportSettings(password, unattended = false)
+
+    override suspend fun exportSharedPreferencesNonInteractive(password: String): ExportResult =
+        exportSettings(password, unattended = true)
+
+    private suspend fun exportSettings(password: String, unattended: Boolean): ExportResult {
+        val exportConfig = getExportConfig()
+        val toLocal = exportConfig.settingsLocal
+        val toCloud = exportConfig.settingsCloud && (unattended || exportConfig.isCloudActive)
+        if (!toLocal && !toCloud) return ExportResult()
         val contents = runCatching { transfer.exportContents(metadataForExport(), password) }
             .getOrElse {
                 aapsLogger.error(LTag.CORE, "Settings could not be prepared for export: ${it.message}")
-                return ExportResult(localSuccess = if (config.settingsLocal) false else null)
+                if (it is CancellationException) throw it
+                return ExportResult(localSuccess = if (toLocal) false else null, cloudSuccess = if (toCloud) false else null)
             }
 
-        val localSuccess = if (config.settingsLocal) writeContents(files.newExportName(this.config.FLAVOR), contents) else null
-        val cloudSuccess = if (config.settingsCloud && config.isCloudActive) uploadToCloud(contents) else null
+        val localSuccess = if (toLocal) writeContents(files.newExportName(config.FLAVOR), contents) else null
+        val cloudSuccess = when {
+            !toCloud -> null
+            !exportConfig.isCloudActive -> false
+            else -> withTimeoutOrNull(if (unattended) CloudConstants.UNATTENDED_UPLOAD_LIMIT else Duration.INFINITE) {
+                uploadToCloud(contents)
+            } ?: false
+        }
         return ExportResult(localSuccess = localSuccess, cloudSuccess = cloudSuccess)
     }
 
@@ -193,27 +212,15 @@ class LocalImportExportPrefs(
         return runCatching {
             provider.uploadFileToPath(name, contents.encodeToByteArray(), "application/json", CloudConstants.CLOUD_PATH_SETTINGS) != null
         }.getOrElse {
+            if (it is CancellationException) throw it
             aapsLogger.error(LTag.CORE, "Export to the cloud failed: ${it.message}")
             false
         }.also { ok -> aapsLogger.info(LTag.CORE, if (ok) "Settings exported to the cloud as $name" else "Settings were not exported to the cloud") }
     }
 
-    override fun exportSharedPreferencesNonInteractive(password: String): Boolean =
-        writeExport(files.newExportName(config.FLAVOR), password)
-
     private fun writeContents(name: String, contents: String): Boolean =
         try {
             files.write(name, contents)
-            aapsLogger.info(LTag.CORE, "Settings exported to $name")
-            true
-        } catch (e: Throwable) {
-            aapsLogger.error(LTag.CORE, "Settings export to $name failed: ${e.message}")
-            false
-        }
-
-    private fun writeExport(name: String, password: String): Boolean =
-        try {
-            files.write(name, transfer.exportContents(metadataForExport(), password))
             aapsLogger.info(LTag.CORE, "Settings exported to $name")
             true
         } catch (e: Throwable) {

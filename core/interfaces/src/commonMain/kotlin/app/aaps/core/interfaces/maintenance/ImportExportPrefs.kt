@@ -47,7 +47,15 @@ data class ExportPreparation(
 interface ImportExportPrefs {
 
     fun exportCustomWatchface(customWatchface: CwfData, withDate: Boolean = true)
-    fun exportSharedPreferencesNonInteractive(password: String): Boolean
+
+    /**
+     * The settings export that runs with no user present, from an automation rule.
+     *
+     * It writes to the same places as the manual export and waits for each of them, the cloud upload
+     * too. Each place has its own result. A disabled destination is `null`.
+     * A selected destination that cannot run is reported as a failure.
+     */
+    suspend fun exportSharedPreferencesNonInteractive(password: String): ExportResult
     fun exportUserEntriesCsv()
     suspend fun executeCsvExport(): ExportResult
 
