@@ -6,6 +6,7 @@ import androidx.documentfile.provider.DocumentFile
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.maintenance.CloudStorageProvider
 import app.aaps.core.interfaces.maintenance.ExportResult
+import app.aaps.core.interfaces.maintenance.Prefs
 import app.aaps.core.interfaces.maintenance.FileListProvider
 import app.aaps.core.interfaces.protection.ExportPasswordDataStore
 import app.aaps.core.interfaces.sharedPreferences.KeyValueStore
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mock
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -96,7 +98,9 @@ class ImportExportPrefsImplExportTest : TestBaseWithProfile() {
 
         verify(prefFileList, never()).newPreferenceFile("first.json")
         verify(prefFileList).newPreferenceFile("second.json")
-        verify(encryptedPrefsFormat).savePreferences(eq(file), any(), eq(PASSWORD))
+        val exported = argumentCaptor<Prefs>()
+        verify(encryptedPrefsFormat).savePreferences(eq(file), exported.capture(), eq(PASSWORD))
+        assertThat(exported.firstValue.metadata[PrefsMetadataKeyImpl.DEVICE_NAME]?.value).isEqualTo("Test instance")
     }
 
     @Test
