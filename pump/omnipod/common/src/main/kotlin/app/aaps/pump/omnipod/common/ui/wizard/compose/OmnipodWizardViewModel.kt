@@ -281,7 +281,13 @@ abstract class OmnipodWizardViewModel(
         _canGoBack.value = false
     }
 
+    fun startDeactivationAfterActivationFailure(onFinish: () -> Unit) {
+        if (pumpSource == Sources.OmnipodEros) onFinish()
+        else initializeDeactivation()
+    }
+
     fun initializeDeactivation() {
+        _actionState.value = ActionState.Idle
         wizardType = WizardType.DEACTIVATION
         wizardPages = listOf(
             OmnipodWizardStep.START_POD_DEACTIVATION,
@@ -388,6 +394,9 @@ abstract class OmnipodWizardViewModel(
     abstract fun isPodActivationTimeExceeded(): Boolean
 
     /** Whether the pod can be deactivated (has progressed far enough in activation). */
+    fun shouldOfferDeactivationAfterActivationFailure(): Boolean =
+        isPodDeactivatable() && (isPodInAlarm() || isPodActivationTimeExceeded())
+
     abstract fun isPodDeactivatable(): Boolean
 
     /** Get the title string resource for a given step. */

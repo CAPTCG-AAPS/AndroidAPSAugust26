@@ -19,6 +19,8 @@ import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
+import app.aaps.pump.omnipod.common.ui.activationErrorText
 import app.aaps.core.interfaces.rx.AapsSchedulers
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.utils.fabric.FabricPrivacy
@@ -137,7 +139,7 @@ class DashOmnipodWizardViewModel(
                         source.onSuccess(
                             pumpEnactResultProvider()
                                 .success(false)
-                                .comment(I8n.textFromException(throwable, rh))
+                                .comment(activationErrorText(rh, podStateManager.alarmType, podStateManager.podStatus) { I8n.textFromException(throwable, rh) })
                         )
                     },
                     onComplete = {
@@ -208,7 +210,7 @@ class DashOmnipodWizardViewModel(
             pumpEnactResultProvider().success(true)
         } catch (throwable: Throwable) {
             logger.error(LTag.PUMP, "Error in Pod activation part 2", throwable)
-            pumpEnactResultProvider().success(false).comment(I8n.textFromException(throwable, rh))
+            pumpEnactResultProvider().success(false).comment(activationErrorText(rh, podStateManager.alarmType, podStateManager.podStatus) { I8n.textFromException(throwable, rh) })
         }
     }
 
@@ -226,9 +228,9 @@ class DashOmnipodWizardViewModel(
         notificationManager.dismiss(NotificationId.OMNIPOD_POD_FAULT)
     }
 
-    override fun isPodInAlarm(): Boolean = false // TODO: not yet implemented in Dash
+    override fun isPodInAlarm(): Boolean = podStateManager.alarmType != null || podStateManager.podStatus == PodStatus.ALARM
 
-    override fun isPodActivationTimeExceeded(): Boolean = false // TODO: not yet implemented in Dash
+    override fun isPodActivationTimeExceeded(): Boolean = podStateManager.podStatus?.isActivationTimeExceeded() == true
 
     override fun isPodDeactivatable(): Boolean = true // TODO: not yet implemented in Dash
 

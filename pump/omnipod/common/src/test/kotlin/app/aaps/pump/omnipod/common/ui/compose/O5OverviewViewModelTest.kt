@@ -26,6 +26,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
@@ -135,6 +137,24 @@ internal class O5OverviewViewModelTest {
 
         val btQualityRow = state.infoRows.filterIsInstance<PumpInfoRow>().first { it.label == "BT quality" }
         assertThat(btQualityRow.value).contains("8/10")
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PodStatus::class, names = ["ALARM", "LUMP_OF_COAL"])
+    fun failedActivation_offersDeactivateInsteadOfActivate(status: PodStatus) {
+        whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.PRIME_COMPLETED)
+        whenever(podStateManager.podStatus).thenReturn(status)
+        whenever(podStateManager.bluetoothAddress).thenReturn("00:11:22:33:44:55")
+        whenever(podStateManager.isPodActivationTimeExceeded).thenReturn(status == PodStatus.LUMP_OF_COAL)
+        whenever(rh.gs(CommonR.string.omnipod_common_pod_management_button_activate_pod)).thenReturn("Activate pod")
+        whenever(rh.gs(CommonR.string.omnipod_common_pod_management_button_deactivate_pod)).thenReturn("Deactivate pod")
+
+        val actions = createViewModel().uiState.value.managementActions
+
+        assertThat(actions.first { it.label == "Activate pod" }.visible).isFalse()
+        val deactivate = actions.first { it.label == "Deactivate pod" }
+        assertThat(deactivate.visible).isTrue()
+        assertThat(deactivate.enabled).isTrue()
     }
 
     @Test

@@ -25,6 +25,7 @@ import app.aaps.core.interfaces.pump.defs.determineCorrectBolusSize
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.interfaces.utils.DateUtil
@@ -381,12 +382,14 @@ class DashOverviewViewModel(
 
     private fun buildManagementActions(): List<ScreenAction> {
         isQueueEmpty()
+        val podStatus = podStateManager.podStatus
+        val activationCannotFinish = podStateManager.alarmType != null || podStatus == PodStatus.ALARM || podStatus?.isActivationTimeExceeded() == true
 
         return listOf(
             ScreenAction(
                 label = rh.gs(CommonR.string.omnipod_common_pod_management_button_activate_pod),
                 icon = Icons.Filled.PlayArrow,
-                visible = !podStateManager.isActivationCompleted,
+                visible = !podStateManager.isActivationCompleted && !activationCannotFinish,
                 onClick = { onActivatePodClicked() }
             ),
             ScreenAction(

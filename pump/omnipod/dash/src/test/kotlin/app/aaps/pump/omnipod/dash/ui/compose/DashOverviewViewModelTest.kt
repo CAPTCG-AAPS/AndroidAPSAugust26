@@ -19,6 +19,7 @@ import app.aaps.core.ui.compose.StatusLevel
 import app.aaps.core.ui.compose.pump.PumpInfoRow
 import app.aaps.pump.omnipod.common.EventOmnipodDashPumpValuesChanged
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
 import app.aaps.pump.omnipod.common.bledriver.pod.state.OmnipodDashPodStateManager
 import app.aaps.pump.omnipod.common.bledriver.pod.state.OmnipodDashPodStateManagerImpl
 import app.aaps.pump.omnipod.common.keys.DashStringNonPreferenceKey
@@ -41,6 +42,8 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
@@ -208,6 +211,27 @@ internal class DashOverviewViewModelTest {
         val state = createViewModel().uiState.value
 
         val deactivate = state.managementActions.first { it.label == "Deactivate pod" }
+        assertThat(deactivate.visible).isTrue()
+        assertThat(deactivate.enabled).isTrue()
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PodStatus::class, names = ["ALARM", "LUMP_OF_COAL"])
+    fun failedActivation_offersDeactivateInsteadOfActivate(status: PodStatus) {
+        whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.PRIME_COMPLETED)
+        whenever(podStateManager.podStatus).thenReturn(status)
+        whenever(podStateManager.bluetoothAddress).thenReturn("00:11:22:33:44:55")
+        whenever(podStateManager.isUniqueIdSet).thenReturn(true)
+        whenever(podStateManager.uniqueId).thenReturn(123L)
+        whenever(rh.gs(any<Int>(), anyVararg<Any>())).thenReturn("value")
+        whenever(ch.insulinAmountString(any())).thenReturn("50 U")
+        whenever(rh.gs(CommonR.string.omnipod_common_pod_management_button_activate_pod)).thenReturn("Activate pod")
+        whenever(rh.gs(CommonR.string.omnipod_common_pod_management_button_deactivate_pod)).thenReturn("Deactivate pod")
+
+        val actions = createViewModel().uiState.value.managementActions
+
+        assertThat(actions.first { it.label == "Activate pod" }.visible).isFalse()
+        val deactivate = actions.first { it.label == "Deactivate pod" }
         assertThat(deactivate.visible).isTrue()
         assertThat(deactivate.enabled).isTrue()
     }

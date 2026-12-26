@@ -87,7 +87,7 @@ fun OmnipodWizardScreen(
                 textResId = textResId,
                 onCancel = onCancel,
                 showDeactivateOnFailure = true,
-                onDeactivatePod = onFinish
+                onDeactivatePod = { viewModel.startDeactivationAfterActivationFailure(onFinish) }
             )
 
             OmnipodWizardStep.ATTACH_POD             -> AttachPodStep(
@@ -106,7 +106,7 @@ fun OmnipodWizardScreen(
                 textResId = textResId,
                 onCancel = onCancel,
                 showDeactivateOnFailure = true,
-                onDeactivatePod = onFinish
+                onDeactivatePod = { viewModel.startDeactivationAfterActivationFailure(onFinish) }
             )
 
             OmnipodWizardStep.POD_ACTIVATED          -> InfoStep(

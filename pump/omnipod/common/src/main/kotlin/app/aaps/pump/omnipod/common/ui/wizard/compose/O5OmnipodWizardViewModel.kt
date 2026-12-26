@@ -1,6 +1,7 @@
 package app.aaps.pump.omnipod.common.ui.wizard.compose
 
 import app.aaps.pump.omnipod.common.O5PumpPlugin
+import app.aaps.pump.omnipod.common.ui.activationErrorText
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
@@ -276,7 +277,7 @@ class O5OmnipodWizardViewModel @AssistedInject constructor(
             pumpEnactResultProvider().success(true)
         } catch (throwable: Throwable) {
             logger.error(LTag.PUMP, "Error in O5 Pod activation part 1", throwable)
-            pumpEnactResultProvider().success(false).comment(throwable.message ?: throwable.javaClass.simpleName)
+            pumpEnactResultProvider().success(false).comment(activationErrorText(rh, podStateManager.alarmType, podStateManager.podStatus) { throwable.message ?: throwable.javaClass.simpleName })
         }
     }
 
@@ -386,7 +387,7 @@ class O5OmnipodWizardViewModel @AssistedInject constructor(
             pumpEnactResultProvider().success(true)
         } catch (throwable: Throwable) {
             logger.error(LTag.PUMP, "Error in O5 Pod activation part 2", throwable)
-            pumpEnactResultProvider().success(false).comment(throwable.message ?: throwable.javaClass.simpleName)
+            pumpEnactResultProvider().success(false).comment(activationErrorText(rh, podStateManager.alarmType, podStateManager.podStatus) { throwable.message ?: throwable.javaClass.simpleName })
         }
     }
 
@@ -400,7 +401,7 @@ class O5OmnipodWizardViewModel @AssistedInject constructor(
 
     override fun discardPod() = pump.discardPod()
 
-    override fun isPodInAlarm(): Boolean = podStateManager.alarmType != null
+    override fun isPodInAlarm(): Boolean = podStateManager.alarmType != null || podStateManager.podStatus == PodStatus.ALARM
 
     override fun isPodActivationTimeExceeded(): Boolean = podStateManager.isPodActivationTimeExceeded
 

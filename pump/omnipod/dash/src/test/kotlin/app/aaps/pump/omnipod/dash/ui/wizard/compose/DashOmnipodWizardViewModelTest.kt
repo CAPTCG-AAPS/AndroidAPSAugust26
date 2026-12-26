@@ -7,7 +7,23 @@ import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.insulin.InsulinManager
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.notifications.NotificationManager
+import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.profile.ProfileFunction
+import app.aaps.core.interfaces.pump.PumpProfile
+import app.aaps.pump.omnipod.common.R as CommonR
+import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlarmType
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
+import app.aaps.pump.omnipod.dash.R
+import io.reactivex.rxjava3.core.Completable
+import io.reactivex.rxjava3.core.Observable
+import io.reactivex.rxjava3.core.Single
+import io.reactivex.rxjava3.schedulers.Schedulers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import org.mockito.kotlin.anyOrNull
 import app.aaps.core.interfaces.profile.ProfileRepository
 import app.aaps.core.interfaces.profile.ProfileStore
 import app.aaps.core.interfaces.pump.PumpEnactResult
@@ -168,6 +184,63 @@ internal class DashOmnipodWizardViewModelTest {
         assertThat(sut.showInsulinStep).isFalse()
         assertThat(sut.siteLocation.value).isEqualTo(TE.Location.NONE)
         assertThat(sut.siteArrow.value).isEqualTo(TE.Arrow.NONE)
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OmnipodWizardStep::class, names = ["INITIALIZE_POD", "INSERT_CANNULA"])
+    fun `activation fault shows its code and offers deactivation`(step: OmnipodWizardStep) {
+        whenever(podStateManager.alarmType).thenReturn(AlarmType.ALARM_OCCLUDED)
+        whenever(podStateManager.podStatus).thenReturn(PodStatus.ALARM)
+        val message = "Pod Fault: 020 ALARM_OCCLUDED"
+        whenever(rh.gs(CommonR.string.omnipod_common_pod_status_pod_fault_description, 20, "ALARM_OCCLUDED")).thenReturn(message)
+
+        checkActivationFailure(step, message)
+
+        assertThat(sut.shouldOfferDeactivationAfterActivationFailure()).isTrue()
+        sut.startDeactivationAfterActivationFailure { error("Wizard closed after activation failure") }
+        assertThat(sut.currentStep.value).isEqualTo(OmnipodWizardStep.START_POD_DEACTIVATION)
+        assertThat(sut.actionState.value).isEqualTo(ActionState.Idle)
+    }
+
+    @Test
+    fun `recoverable first command failure offers Retry`() {
+        val message = "Connection failed"
+        whenever(rh.gs(eq(R.string.omnipod_dash_generic_error), any<String>())).thenReturn(message)
+
+        checkActivationFailure(OmnipodWizardStep.INITIALIZE_POD, message)
+
+        assertThat(sut.shouldOfferDeactivationAfterActivationFailure()).isFalse()
+    }
+
+    private fun checkActivationFailure(step: OmnipodWizardStep, message: String) {
+        val commandFailure = Observable.error<PodEvent>(IllegalStateException("Technical activation failure"))
+        whenever(omnipodManager.activatePodPart1(null)).thenReturn(commandFailure)
+        whenever(omnipodManager.activatePodPart2(any(), anyOrNull(), anyOrNull())).thenReturn(commandFailure)
+        whenever(podStateManager.updateLowReservoirAlertSettings(false, 0)).thenReturn(Completable.complete())
+        whenever(podStateManager.updateExpirationAlertSettings(false, 0, false, 0)).thenReturn(Completable.complete())
+        whenever(history.createRecord(any(), any(), any(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull()))
+            .thenReturn(Single.just(1L))
+        val profile = mock<PumpProfile>()
+        whenever(profile.getBasalValues()).thenReturn(arrayOf(Profile.ProfileValue(0, 1.0)))
+        runBlocking {
+            whenever(pumpSync.expectedPumpState()).thenReturn(PumpSync.PumpState(null, null, null, profile, "12345"))
+        }
+        val failure = mock<PumpEnactResult>()
+        whenever(pumpEnactResultProvider()).thenReturn(failure)
+        whenever(failure.success(false)).thenReturn(failure)
+        whenever(failure.comment(message)).thenReturn(failure)
+        whenever(failure.comment).thenReturn(message)
+        whenever(aapsSchedulers.io).thenReturn(Schedulers.trampoline())
+        whenever(aapsSchedulers.main).thenReturn(Schedulers.trampoline())
+
+        sut.moveToStep(step)
+        sut.executeAction()
+        val result = runBlocking {
+            withTimeout(5_000) { sut.actionState.first { it is ActionState.Error || it is ActionState.Success } }
+        }
+
+        assertThat(result).isEqualTo(ActionState.Error(message))
+        verify(failure).comment(message)
     }
 
     @Test

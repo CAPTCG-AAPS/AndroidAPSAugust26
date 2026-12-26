@@ -54,8 +54,7 @@ fun ActionStep(
 
     val showDeactivateButton = showDeactivateOnFailure
         && actionState is ActionState.Error
-        && viewModel.isPodDeactivatable()
-        && (viewModel.isPodInAlarm() || viewModel.isPodActivationTimeExceeded())
+        && viewModel.shouldOfferDeactivationAfterActivationFailure()
 
     ActionStepContent(
         actionState = actionState,

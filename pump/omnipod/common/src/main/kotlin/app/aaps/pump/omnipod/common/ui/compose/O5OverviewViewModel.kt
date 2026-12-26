@@ -26,6 +26,7 @@ import app.aaps.core.interfaces.pump.defs.determineCorrectBolusSize
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.ui.compose.StatusLevel
@@ -306,18 +307,20 @@ class O5OverviewViewModel(
 
     private fun buildManagementActions(): List<ScreenAction> {
         val activated = podStateManager.activationProgress == ActivationProgress.COMPLETED
+        val activationCannotFinish = podStateManager.alarmType != null || podStateManager.podStatus == PodStatus.ALARM ||
+            podStateManager.isPodActivationTimeExceeded
 
         return listOf(
             ScreenAction(
                 label = rh.gs(CommonR.string.omnipod_common_pod_management_button_activate_pod),
                 icon = Icons.Filled.PlayArrow,
-                visible = !activated,
+                visible = !activated && !activationCannotFinish,
                 onClick = { onActivatePodClicked() }
             ),
             ScreenAction(
                 label = rh.gs(CommonR.string.omnipod_common_pod_management_button_deactivate_pod),
                 icon = Icons.Filled.Pause,
-                visible = activated,
+                visible = activated || activationCannotFinish,
                 enabled = podStateManager.bluetoothAddress != null || podStateManager.ltk != null,
                 onClick = { _events.tryEmit(OmnipodOverviewEvent.StartDeactivation) }
             ),

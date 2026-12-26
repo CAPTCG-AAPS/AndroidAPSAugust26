@@ -19,6 +19,13 @@ import app.aaps.core.interfaces.rx.AapsSchedulers
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.pump.omnipod.common.O5PumpPlugin
+import app.aaps.pump.omnipod.common.R as CommonR
+import app.aaps.pump.omnipod.common.bledriver.pod.response.SetUniqueIdResponse
+import app.aaps.pump.omnipod.common.bledriver.pod.response.AlarmStatusResponse
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
+import app.aaps.pump.omnipod.common.bledriver.pod.response.DefaultStatusResponse
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
 import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
 import app.aaps.pump.omnipod.common.bledriver.pod.command.GetVersionCommand
@@ -190,6 +197,7 @@ internal class O5OmnipodWizardViewModelTest {
         assertThat(runInitialization(wizard, versionFailure)).isEqualTo(ActionState.Error(versionFailure))
         assertThat(state.activationProgress).isEqualTo(ActivationProgress.NOT_STARTED)
         assertThat(state.ltk).isSameInstanceAs(firstKey)
+        assertThat(wizard.shouldOfferDeactivationAfterActivationFailure()).isFalse()
 
         assertThat(runInitialization(wizard, aidFailure)).isEqualTo(ActionState.Error(aidFailure))
         assertThat(state.activationProgress).isEqualTo(ActivationProgress.GOT_POD_VERSION)
@@ -224,7 +232,49 @@ internal class O5OmnipodWizardViewModelTest {
         verifyNoMoreInteractions(bleManager)
     }
 
-    private fun runInitialization(wizard: O5OmnipodWizardViewModel, expectedError: String): ActionState {
+    @ParameterizedTest
+    @EnumSource(value = OmnipodWizardStep::class, names = ["INITIALIZE_POD", "INSERT_CANNULA"])
+    fun `activation fault shows its code and offers deactivation`(step: OmnipodWizardStep) {
+        val state = InMemoryO5PodStateManager().apply {
+            controllerId = 123L
+            podId = 12345L
+            ltk = byteArrayOf(1)
+            activationProgress = if (step == OmnipodWizardStep.INITIALIZE_POD) ActivationProgress.AID_SETUP else ActivationProgress.PHASE_1_COMPLETED
+
+        }
+        val version = mock<VersionResponse>()
+        whenever(version.lotNumber).thenReturn(1L)
+        whenever(version.podSequenceNumber).thenReturn(1L)
+        state.updateFromVersionResponse(version)
+        val alarm = mock<AlarmStatusResponse>()
+        whenever(alarm.alarmType).thenReturn(AlarmType.ALARM_OCCLUDED)
+        whenever(alarm.podStatus).thenReturn(PodStatus.ALARM)
+        val profile = mock<PumpProfile>()
+        whenever(profile.getBasalValues()).thenReturn(arrayOf(Profile.ProfileValue(0, 1.0)))
+        runBlocking {
+            whenever(pumpSync.expectedPumpState()).thenReturn(PumpSync.PumpState(null, null, null, profile, "12345"))
+        }
+        whenever(bleManager.sendCommand(any(), eq(if (step == OmnipodWizardStep.INITIALIZE_POD) SetUniqueIdResponse::class else DefaultStatusResponse::class)))
+            .thenAnswer {
+                state.updateFromAlarmStatusResponse(alarm)
+                Observable.error<PodEvent>(IllegalStateException("Technical activation failure"))
+            }
+        val message = "Pod Fault: 020 ALARM_OCCLUDED"
+        whenever(rh.gs(CommonR.string.omnipod_common_pod_status_pod_fault_description, 20, "ALARM_OCCLUDED")).thenReturn(message)
+        val wizard = createViewModel(state)
+
+        assertThat(runInitialization(wizard, message, step)).isEqualTo(ActionState.Error(message))
+        assertThat(wizard.shouldOfferDeactivationAfterActivationFailure()).isTrue()
+        wizard.startDeactivationAfterActivationFailure { error("Wizard closed after activation failure") }
+        assertThat(wizard.currentStep.value).isEqualTo(OmnipodWizardStep.START_POD_DEACTIVATION)
+        assertThat(wizard.actionState.value).isEqualTo(ActionState.Idle)
+    }
+
+    private fun runInitialization(
+        wizard: O5OmnipodWizardViewModel,
+        expectedError: String,
+        step: OmnipodWizardStep = OmnipodWizardStep.INITIALIZE_POD
+    ): ActionState {
         val failure = mock<PumpEnactResult>()
         whenever(pumpEnactResultProvider()).thenReturn(failure)
         whenever(failure.success(false)).thenReturn(failure)
@@ -232,7 +282,7 @@ internal class O5OmnipodWizardViewModelTest {
         whenever(failure.comment).thenReturn(expectedError)
         whenever(aapsSchedulers.io).thenReturn(Schedulers.trampoline())
         whenever(aapsSchedulers.main).thenReturn(Schedulers.trampoline())
-        wizard.moveToStep(OmnipodWizardStep.INITIALIZE_POD)
+        wizard.moveToStep(step)
         wizard.executeAction()
         val result = runBlocking {
             withTimeout(5_000) { wizard.actionState.first { it is ActionState.Error || it is ActionState.Success } }
