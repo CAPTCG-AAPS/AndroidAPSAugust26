@@ -469,14 +469,15 @@ class O5PumpPlugin @Inject constructor(
      * not stop AAPS from counting the basal program as insulin that went in.
      *
      * The zero basal is written for a whole pod lifetime, and re-checked on every status poll:
-     * if a zero temporary basal is already running, nothing is written, so repeated polls do
-     * not pile up records. Starting a new pod replaces it with that pod's real basal.
+     * repeated polls retain an existing pump-suspend record. On a fault, a loop zero basal is replaced
+     * with a pump-suspend record. Starting a new pod replaces it with that pod's real basal.
      *
      * Internal (rather than private) to allow unit testing within this module.
      */
     internal suspend fun syncStoppedDelivery(endSuspensionRecord: Boolean = true, stoppedAt: Long = System.currentTimeMillis()) {
+        val podFaulted = podStateManager.isPodKaput
         val delivering = podStateManager.activationProgress == ActivationProgress.COMPLETED &&
-            !podStateManager.isPodKaput &&
+            !podFaulted &&
             !podStateManager.deliverySuspended
         val runningTempBasal = pumpSync.expectedPumpState().temporaryBasal
         if (delivering) {
@@ -502,7 +503,9 @@ class O5PumpPlugin @Inject constructor(
             }
             return
         }
-        if (runningTempBasal != null && runningTempBasal.rate == 0.0) return
+        if (runningTempBasal?.rate == 0.0 &&
+            (!podFaulted || runningTempBasal.type == PumpSync.TemporaryBasalType.PUMP_SUSPEND)
+        ) return
         aapsLogger.info(LTag.PUMP, "O5 pod is not delivering - recording a zero temporary basal")
         pumpSync.syncTemporaryBasalWithPumpId(
             timestamp = stoppedAt,

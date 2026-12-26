@@ -390,7 +390,7 @@ class OmnipodDashPumpPlugin(
     internal fun checkPodKaput(): Completable = rxCompletable(Dispatchers.IO) {
         if (podStateManager.isPodKaput) {
             val tbr = pumpSync.expectedPumpState().temporaryBasal
-            if (tbr == null || tbr.rate != 0.0) {
+            if (tbr == null || tbr.rate != 0.0 || tbr.type != PumpSync.TemporaryBasalType.PUMP_SUSPEND) {
                 pumpSync.syncTemporaryBasalWithPumpId(
                     timestamp = System.currentTimeMillis(),
                     rate = PumpRate(0.0),

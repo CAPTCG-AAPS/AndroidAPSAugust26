@@ -1904,6 +1904,25 @@ class O5PumpPluginTest : TestBaseWithProfile() {
     }
 
     @Test
+    fun `a fault replaces the loop zero basal and repeated reads preserve the pump suspend record`() = runBlocking<Unit> {
+        whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.COMPLETED)
+        whenever(podStateManager.isPodKaput).thenReturn(true)
+        whenever(pumpSync.expectedPumpState()).thenReturn(
+            zeroTempBasalAlreadyRunning(PumpSync.TemporaryBasalType.NORMAL),
+            zeroTempBasalAlreadyRunning()
+        )
+
+        plugin.syncStoppedDelivery()
+        plugin.syncStoppedDelivery()
+
+        verify(pumpSync).syncTemporaryBasalWithPumpId(
+            any(), argThat { cU == 0.0 }, any(), eq(true),
+            eq(PumpSync.TemporaryBasalType.PUMP_SUSPEND), any(), eq(PumpType.OMNIPOD_5), any()
+        )
+        verify(pumpSync).syncTemporaryBasalWithPumpId(any(), any(), any(), any(), anyOrNull(), any(), any(), any())
+    }
+
+    @Test
     fun `syncStoppedDelivery leaves a running pod alone`() {
         whenever(podStateManager.activationProgress).thenReturn(ActivationProgress.COMPLETED)
         whenever(podStateManager.isPodKaput).thenReturn(false)

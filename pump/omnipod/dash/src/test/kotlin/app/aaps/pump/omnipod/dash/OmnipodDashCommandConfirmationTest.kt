@@ -32,6 +32,9 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.after
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argThat
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -159,6 +162,32 @@ class OmnipodDashCommandConfirmationTest {
 
         verify(podStateManager).markLastBolusComplete()
     }
+
+    @Test
+    fun `a fault replaces the loop zero basal and repeated reads preserve the pump suspend record`() = runBlocking<Unit> {
+        whenever(podStateManager.isPodKaput).thenReturn(true)
+        whenever(pumpSync.expectedPumpState()).thenReturn(
+            zeroTempBasal(PumpSync.TemporaryBasalType.NORMAL),
+            zeroTempBasal(PumpSync.TemporaryBasalType.PUMP_SUSPEND)
+        )
+        doReturn(true).whenever(pumpSync).syncTemporaryBasalWithPumpId(any(), any(), any(), any(), anyOrNull(), any(), any(), any())
+
+        sut.checkPodKaput().blockingAwait()
+        sut.checkPodKaput().blockingAwait()
+
+        verifyBlocking(pumpSync) {
+            syncTemporaryBasalWithPumpId(
+                any(), argThat { cU == 0.0 }, any(), eq(true),
+                eq(PumpSync.TemporaryBasalType.PUMP_SUSPEND), any(), eq(PumpType.OMNIPOD_DASH), any()
+            )
+        }
+        verifyBlocking(pumpSync) { syncTemporaryBasalWithPumpId(any(), any(), any(), any(), anyOrNull(), any(), any(), any()) }
+    }
+
+    private fun zeroTempBasal(type: PumpSync.TemporaryBasalType) = PumpSync.PumpState(
+        PumpSync.PumpState.TemporaryBasal(CREATED_AT, 120 * 60_000L, 0.0, true, type, 1L, 1L, PumpType.OMNIPOD_DASH, "test"),
+        null, null, null, "test"
+    )
 
     private fun runningBolus() = OmnipodDashPodStateManager.LastBolus(
         startTime = CREATED_AT, requestedUnits = 2.0, bolusUnitsRemaining = 1.0, deliveryComplete = false, historyId = HISTORY_ID,
