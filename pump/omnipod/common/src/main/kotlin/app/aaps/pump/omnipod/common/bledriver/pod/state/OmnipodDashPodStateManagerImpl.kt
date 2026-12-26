@@ -824,17 +824,19 @@ class OmnipodDashPodStateManagerImpl(
             ).toInt().toShort()
         }
 
-        // Update basal expected delivery
-        podState.basalExpected = podState.basalExpected?.let {
-            integrateExpectedDelivery(
-                startTime = podState.lastUpdatedSystem,
-                endTime = now,
-                timeZoneOffset = podState.timeZoneOffset,
-                tempBasal = tempBasal,
-                basalProgram = basalProgram
-            )?.let { delta -> it + delta }
-        } ?: basalDelivered.takeIf { isActivationCompleted }
-        
+        // Use the previously recorded status so the first fault reply still closes the last basal interval.
+        if (!isPodKaput) {
+            podState.basalExpected = podState.basalExpected?.let {
+                integrateExpectedDelivery(
+                    startTime = podState.lastUpdatedSystem,
+                    endTime = now,
+                    timeZoneOffset = podState.timeZoneOffset,
+                    tempBasal = tempBasal,
+                    basalProgram = basalProgram
+                )?.let { delta -> it + delta }
+            } ?: basalDelivered.takeIf { isActivationCompleted }
+        }
+
         // Update bolus pulses delivered (exclude basal corrections)
         podState.bolusPulsesDelivered = podState.bolusPulsesDelivered?.let {
             podState.pulsesDelivered
