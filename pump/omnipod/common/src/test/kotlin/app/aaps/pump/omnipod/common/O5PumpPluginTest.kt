@@ -1143,7 +1143,9 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         }
 
         val type = PumpSync.TemporaryBasalType.SUPERBOLUS
+        val before = System.currentTimeMillis()
         val result = plugin.setTempBasalAbsolute(0.38, 30, false, type)
+        val after = System.currentTimeMillis()
 
         inOrder(bleManager) {
             verify(bleManager).sendCommand(argThat<Command> { this is ProgramTempBasalCommand }, eq(DefaultStatusResponse::class))
@@ -1154,6 +1156,8 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         assertThat(result.enacted).isEqualTo(confirmed)
         if (confirmed) {
             val timestamp = requireNotNull(startedAt)
+            assertThat(timestamp).isAtLeast(before)
+            assertThat(timestamp).isAtMost(after)
             assertThat(result.absolute).isEqualTo(0.35)
             assertThat(result.duration).isEqualTo(30)
             verify(pumpSync).syncTemporaryBasalWithPumpId(
@@ -1396,7 +1400,9 @@ class O5PumpPluginTest : TestBaseWithProfile() {
             }
         }
 
+        val before = System.currentTimeMillis()
         val result = plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = requested; it.bolusType = BS.Type.NORMAL })
+        val after = System.currentTimeMillis()
 
         verify(bleManager).sendCommand(argThat<Command> { this is GetStatusCommand }, eq(DefaultStatusResponse::class))
         assertThat(result.success).isEqualTo(statusAnswers)
@@ -1416,9 +1422,16 @@ class O5PumpPluginTest : TestBaseWithProfile() {
                 this is ProgramBolusCommand && encoded.contentEquals(expectedCommand.encoded)
             }, eq(DefaultStatusResponse::class))
             verify(podStateManager).pendingDoseCommand = argThat { requestedUnits == expected && !bolusRecordExpected }
+            val timestamps = argumentCaptor<Long>()
+            val pumpIds = argumentCaptor<Long>()
             verify(pumpSync, atLeast(1)).syncBolusWithPumpId(
-                any<Long>(), eq(PumpInsulin(expected)), eq(BS.Type.NORMAL), any<Long>(), eq(PumpType.OMNIPOD_5), any<String>()
+                timestamps.capture(), eq(PumpInsulin(expected)), eq(BS.Type.NORMAL), pumpIds.capture(), eq(PumpType.OMNIPOD_5), any<String>()
             )
+            assertThat(pumpIds.allValues).containsExactlyElementsIn(timestamps.allValues).inOrder()
+            pumpIds.allValues.forEach { id ->
+                assertThat(id).isAtLeast(before)
+                assertThat(id).isAtMost(after)
+            }
             assertThat(pending).isNull()
             verify(notificationManager, never()).post(NotificationId.OMNIPOD_POD_FAULT, "Delivery uncertain", sound = AlarmSound.BOLUS_ERROR)
         } else {
