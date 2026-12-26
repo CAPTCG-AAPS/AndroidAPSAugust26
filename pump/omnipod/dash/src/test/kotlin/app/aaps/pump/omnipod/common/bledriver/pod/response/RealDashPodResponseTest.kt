@@ -9,7 +9,7 @@ import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
-/** Captured Dash firmware 4.10.0 responses from Nightscout commits b20b91c34d, 2155156668, c9aa87e874, 76f87dc19d, and 86424bebf3. */
+/** Captured Dash firmware 4.10.0 responses from Nightscout commits b20b91c34d, 2155156668, c9aa87e874, 76f87dc19d, 86424bebf3, and 79320f2e18. */
 class RealDashPodResponseTest {
 
     @Test
@@ -69,6 +69,38 @@ class RealDashPodResponseTest {
         assertThat(fault.podStatusWhenAlarmOccurred).isEqualTo(PodStatus.RUNNING_BELOW_MIN_VOLUME)
         assertThat(fault.immediateBolusWhenAlarmOccurred).isFalse()
         assertThat(fault.pdmRef).isEqualTo("16-00980-17605-028")
+    }
+
+    @Test
+    fun `an empty pod answers a bolus with its fault`() {
+        // The pod ran empty while the phone's Bluetooth was off. The requested bolus did not run.
+        val fault = parse("0000109114180216020d0000000008a41812a4000012b00400090000cb0783a0", sequence = 5) as AlarmStatusResponse
+
+        assertThat(fault.podStatus).isEqualTo(PodStatus.ALARM)
+        assertThat(fault.deliveryStatus).isEqualTo(DeliveryStatus.SUSPENDED)
+        assertThat(fault.bolusPulsesRemaining.toInt()).isEqualTo(0)
+        assertThat(fault.sequenceNumberOfLastProgrammingCommand.toInt()).isEqualTo(0)
+        assertThat(fault.totalPulsesDelivered.toInt()).isEqualTo(2212)
+        assertThat(fault.alarmType).isEqualTo(AlarmType.ALARM_EMPTY_RESERVOIR)
+        assertThat(fault.alarmTime.toInt()).isEqualTo(4772)
+        assertThat(fault.reservoirPulsesRemaining.toInt()).isEqualTo(0)
+        assertThat(fault.minutesSinceActivation.toInt()).isEqualTo(4784)
+        assertThat(fault.activeAlerts).containsExactly(AlertType.EXPIRATION_IMMINENT)
+        assertThat(fault.occlusionAlarm).isFalse()
+        assertThat(fault.podStatusWhenAlarmOccurred).isEqualTo(PodStatus.RUNNING_BELOW_MIN_VOLUME)
+    }
+
+    @Test
+    fun `a faulted pod answers deactivation with its alarm status`() {
+        // The same empty pod replied to the deactivation command with sequence number 14.
+        val fault = parse("000010913c180216020f0000000e08a41812a4000012b4040009000007cb00aa", sequence = 15) as AlarmStatusResponse
+
+        assertThat(fault.podStatus).isEqualTo(PodStatus.DEACTIVATED)
+        assertThat(fault.deliveryStatus).isEqualTo(DeliveryStatus.SUSPENDED)
+        assertThat(fault.sequenceNumberOfLastProgrammingCommand.toInt()).isEqualTo(14)
+        assertThat(fault.alarmType).isEqualTo(AlarmType.ALARM_EMPTY_RESERVOIR)
+        assertThat(fault.alarmTime.toInt()).isEqualTo(4772)
+        assertThat(fault.minutesSinceActivation.toInt()).isEqualTo(4788)
     }
 
     // ---- The reservoir goes below 50 U, 2026-12-10 ---------------------------------------------------------------
