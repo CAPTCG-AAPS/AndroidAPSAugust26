@@ -20,11 +20,16 @@ import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.pump.omnipod.common.O5PumpPlugin
 import app.aaps.pump.omnipod.common.bledriver.comm.O5BleManager
+import app.aaps.pump.omnipod.common.bledriver.event.PodEvent
+import app.aaps.pump.omnipod.common.bledriver.pod.command.GetVersionCommand
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlarmType
+import app.aaps.pump.omnipod.common.bledriver.pod.response.VersionResponse
 import app.aaps.pump.omnipod.common.bledriver.pod.state.InMemoryO5PodStateManager
 import app.aaps.pump.omnipod.common.bledriver.pod.state.O5PodStateManager
 import com.google.common.truth.Truth.assertThat
+import io.reactivex.rxjava3.core.Completable
+import io.reactivex.rxjava3.core.Observable
 import io.reactivex.rxjava3.schedulers.Schedulers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -39,9 +44,13 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.any
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
+import org.mockito.kotlin.verifyNoMoreInteractions
 import org.mockito.kotlin.whenever
 
 /**
@@ -149,6 +158,87 @@ internal class O5OmnipodWizardViewModelTest {
         assertThat(state.activeTempBasalRate).isNull()
         assertThat(state.activeTempBasalDurationMinutes).isNull()
         verifyNoInteractions(bleManager)
+    }
+
+    @Test
+    fun `failed first activation command can retry pairing`() {
+        val state = InMemoryO5PodStateManager()
+        val wizard = createViewModel(state)
+        val firstKey = byteArrayOf(1)
+        val retryKey = byteArrayOf(2)
+        val versionFailure = "Version reply lost"
+        val aidFailure = "AID setup interrupted"
+        whenever(bleManager.pairNewPod()).thenReturn(
+            Observable.defer {
+                assertThat(state.ltk).isNull()
+                state.ltk = firstKey
+                Observable.empty<PodEvent>()
+            },
+            Observable.defer {
+                assertThat(state.ltk).isNull()
+                state.ltk = retryKey
+                Observable.empty<PodEvent>()
+            }
+        )
+        whenever(bleManager.sendCommand(any<GetVersionCommand>(), eq(VersionResponse::class)))
+            .thenReturn(Observable.error(IllegalStateException(versionFailure)))
+            .thenAnswer { invocation ->
+                Observable.just(PodEvent.ResponseReceived(invocation.getArgument<GetVersionCommand>(0), mock<VersionResponse>()))
+            }
+        whenever(bleManager.sendAidSetupCommands()).thenReturn(Completable.error(IllegalStateException(aidFailure)))
+
+        assertThat(runInitialization(wizard, versionFailure)).isEqualTo(ActionState.Error(versionFailure))
+        assertThat(state.activationProgress).isEqualTo(ActivationProgress.NOT_STARTED)
+        assertThat(state.ltk).isSameInstanceAs(firstKey)
+
+        assertThat(runInitialization(wizard, aidFailure)).isEqualTo(ActionState.Error(aidFailure))
+        assertThat(state.activationProgress).isEqualTo(ActivationProgress.GOT_POD_VERSION)
+        assertThat(state.ltk).isSameInstanceAs(retryKey)
+        inOrder(bleManager) {
+            verify(bleManager).pairNewPod()
+            verify(bleManager).sendCommand(any<GetVersionCommand>(), eq(VersionResponse::class))
+            verify(bleManager).disconnect(closeGatt = true)
+            verify(bleManager).pairNewPod()
+            verify(bleManager).sendCommand(any<GetVersionCommand>(), eq(VersionResponse::class))
+            verify(bleManager).sendAidSetupCommands()
+        }
+    }
+
+    @Test
+    fun `retry preserves activation that already received the pod version`() {
+        val originalKey = byteArrayOf(1)
+        val aidFailure = "AID setup interrupted"
+        val state = InMemoryO5PodStateManager().apply {
+            ltk = originalKey
+            podId = 12345L
+            activationProgress = ActivationProgress.GOT_POD_VERSION
+        }
+        whenever(bleManager.sendAidSetupCommands()).thenReturn(Completable.error(IllegalStateException(aidFailure)))
+
+        assertThat(runInitialization(createViewModel(state), aidFailure)).isEqualTo(ActionState.Error(aidFailure))
+
+        assertThat(state.activationProgress).isEqualTo(ActivationProgress.GOT_POD_VERSION)
+        assertThat(state.ltk).isSameInstanceAs(originalKey)
+        assertThat(state.podId).isEqualTo(12345L)
+        verify(bleManager).sendAidSetupCommands()
+        verifyNoMoreInteractions(bleManager)
+    }
+
+    private fun runInitialization(wizard: O5OmnipodWizardViewModel, expectedError: String): ActionState {
+        val failure = mock<PumpEnactResult>()
+        whenever(pumpEnactResultProvider()).thenReturn(failure)
+        whenever(failure.success(false)).thenReturn(failure)
+        whenever(failure.comment(expectedError)).thenReturn(failure)
+        whenever(failure.comment).thenReturn(expectedError)
+        whenever(aapsSchedulers.io).thenReturn(Schedulers.trampoline())
+        whenever(aapsSchedulers.main).thenReturn(Schedulers.trampoline())
+        wizard.moveToStep(OmnipodWizardStep.INITIALIZE_POD)
+        wizard.executeAction()
+        val result = runBlocking {
+            withTimeout(5_000) { wizard.actionState.first { it is ActionState.Error || it is ActionState.Success } }
+        }
+        verify(failure).comment(expectedError)
+        return result
     }
 
     @Test

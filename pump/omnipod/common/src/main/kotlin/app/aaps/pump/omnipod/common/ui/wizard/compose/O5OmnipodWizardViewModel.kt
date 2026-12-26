@@ -144,6 +144,11 @@ class O5OmnipodWizardViewModel @AssistedInject constructor(
 
     override fun doInitializePod(): Single<PumpEnactResult> = rxSingle(Dispatchers.IO) {
         try {
+            // Pairing may have succeeded before the first activation command failed.
+            if (podStateManager.activationProgress == ActivationProgress.NOT_STARTED && podStateManager.ltk != null) {
+                bleManager.disconnect(closeGatt = true)
+                podStateManager.reset()
+            }
             if (podStateManager.ltk == null) {
                 bleManager.pairNewPod().ignoreElements().blockingAwait()
             }
