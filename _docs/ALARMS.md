@@ -148,6 +148,8 @@ Alerts keep their three severities: CRITICAL, WARNING, INFO. The list of cards h
   ends if the condition persists. On Android, a ringing alarm moves between the alarm screen and its notification.
   The Android notification-bar setting controls cards without action buttons. Ringing alarms have their own notification.
   The switch appears only on Android and uses the existing saved preference key.
+  Silenced alerts show when the silence ends on the card and alarm screen. The Overview bell stays quiet while
+  every alert is silenced.
 - **Scheduled alerts: ring at a time, unless cancelled before.** The platform books it in advance (a local
   notification on iOS, `AlarmManager` on Android), so it rings also when the app cannot run. It replaces four
   mechanisms of their own: `IosMissedReadingAlarm`, the eat reminder alarms, the automation reminder
