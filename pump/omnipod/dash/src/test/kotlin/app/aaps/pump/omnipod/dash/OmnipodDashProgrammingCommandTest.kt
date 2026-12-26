@@ -56,6 +56,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 
 class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
@@ -65,6 +66,7 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
     private val history = mock<DashHistory>()
     private val queue = mock<CommandQueue>()
     private val sync = mock<PumpSync>()
+    private val bolusProgressData = mock<BolusProgressData>()
     private lateinit var plugin: OmnipodDashPumpPlugin
     private var active: OmnipodDashPodStateManager.ActiveCommand? = null
     private var podAnswers = true
@@ -78,7 +80,7 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
     fun setup() = runBlocking<Unit> {
         plugin = OmnipodDashPumpPlugin(
             aapsLogger, rh, preferences, queue, manager, state, history, sync, rxBus,
-            aapsSchedulers, mock(), notificationManager, pumpEnactResultProvider, mock<BolusProgressData>(), mock(), mock(), mock()
+            aapsSchedulers, mock(), notificationManager, pumpEnactResultProvider, bolusProgressData, mock(), mock(), mock()
         )
         val profile = mock<PumpProfile>()
         whenever(profile.getBasalValues()).thenReturn(arrayOf(Profile.ProfileValue(0, 1.0)))
@@ -641,6 +643,7 @@ class OmnipodDashProgrammingCommandTest : TestBaseWithProfile() {
         }
         whenever(manager.stopBolus(any())).thenAnswer { podAnswer() }
         plugin.executeCustomCommand(CommandDeliverBasalCorrection())
+        verifyNoInteractions(bolusProgressData)
 
         val result = plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = 0.05 })
 

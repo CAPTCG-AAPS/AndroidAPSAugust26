@@ -1230,13 +1230,13 @@ class O5PumpPlugin @Inject constructor(
         }
     }
 
-    private fun waitForBolusDeliveryToComplete(requestedUnits: Double): Single<BolusCompletion> = Single.defer {
+    private fun waitForBolusDeliveryToComplete(requestedUnits: Double, showsProgress: Boolean = true): Single<BolusCompletion> = Single.defer {
         val estimatedSeconds = ceil(requestedUnits / PodConstants.POD_PULSE_BOLUS_UNITS).toLong() * 2 + 3
         var waited = 0L
         while (waited < estimatedSeconds && !bolusCanceled) {
             waited += 1
             Thread.sleep(1000)
-            bolusProgressData.updateProgress(
+            if (showsProgress) bolusProgressData.updateProgress(
                 delivered = PumpInsulin(
                     Round.roundTo(
                         (waited.toFloat() / estimatedSeconds) * requestedUnits,
@@ -1265,7 +1265,7 @@ class O5PumpPlugin @Inject constructor(
                 val remainingUnits = remainingPulses.toInt() * PodConstants.POD_PULSE_BOLUS_UNITS
                 val delivered = requestedUnits - remainingUnits
                 val percent = (delivered / requestedUnits) * 100
-                bolusProgressData.updateProgress(percent.toInt())
+                if (showsProgress) bolusProgressData.updateProgress(percent.toInt())
                 val sleepSeconds = if (bolusCanceled) BOLUS_RETRY_INTERVAL_MS / 1000
                 else ceil(remainingUnits / PodConstants.POD_PULSE_BOLUS_UNITS).toLong() * 2 + 3
                 Thread.sleep(sleepSeconds * 1000)
@@ -1935,7 +1935,7 @@ class O5PumpPlugin @Inject constructor(
                     pumpSerial = serialNumber()
                 )
             }
-            val completion = waitForBolusDeliveryToComplete(requestedInsulinAmount).blockingGet()
+            val completion = waitForBolusDeliveryToComplete(requestedInsulinAmount, showsProgress = false).blockingGet()
             val deliveredUnits = completion.deliveredUnits
             if (deliveredUnits != null) {
                 runBlocking { finalizeBolus(pendingDose, deliveredUnits) }

@@ -836,13 +836,14 @@ class OmnipodDashPumpPlugin(
             }
         }
 
+        val showsProgress = bolusType != BolusType.BASAL_CORRECTION
         val estimatedDeliveryTimeSeconds = estimateBolusDeliverySeconds(requestedBolusAmount)
         aapsLogger.info(LTag.PUMP, "estimatedDeliveryTimeSeconds: $estimatedDeliveryTimeSeconds")
         var waited = 0
         while (waited < estimatedDeliveryTimeSeconds && !bolusCanceled) {
             waited += 1
             Thread.sleep(1000)
-            if (bolusType == BolusType.SMB) {
+            if (bolusType == BolusType.SMB || !showsProgress) {
                 continue
             }
             bolusProgressData.updateProgress(
@@ -856,7 +857,7 @@ class OmnipodDashPumpPlugin(
         }
 
         (1..BOLUS_RETRIES).forEach { tryNumber ->
-            updateBolusProgressDialog(rh.gs(R.string.checking_delivery_status), 100)
+            if (showsProgress) updateBolusProgressDialog(rh.gs(R.string.checking_delivery_status), 100)
 
             val cmd = if (bolusCanceled)
                 cancelBolus()
@@ -880,7 +881,7 @@ class OmnipodDashPumpPlugin(
             if (bolusDeliveringActive) {
                 val remainingUnits = bolus?.bolusUnitsRemaining ?: return@forEach
                 // delivery not complete yet
-                bolusProgressData.updateProgress(delivered = PumpInsulin(requestedBolusAmount - remainingUnits))
+                if (showsProgress) bolusProgressData.updateProgress(delivered = PumpInsulin(requestedBolusAmount - remainingUnits))
 
                 val sleepMillis = if (bolusCanceled)
                     BOLUS_RETRY_INTERVAL_MS

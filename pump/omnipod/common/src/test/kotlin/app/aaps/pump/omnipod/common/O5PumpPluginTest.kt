@@ -63,6 +63,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.Mock
@@ -78,6 +79,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import java.util.TimeZone
 
@@ -1285,8 +1287,9 @@ class O5PumpPluginTest : TestBaseWithProfile() {
         assertThat(pending).isNull()
     }
 
-    @Test
-    fun `a stop during a basal correction does not cancel the next bolus`() = runBlocking<Unit> {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a basal correction leaves the next bolus and its progress alone`(stopCorrection: Boolean) = runBlocking<Unit> {
         var pending: O5PodStateManager.PendingDoseCommand? = null
         var remainingPulses: Short = 0
         val sent = mutableListOf<Command>()
@@ -1311,7 +1314,7 @@ class O5PumpPluginTest : TestBaseWithProfile() {
                 when (command) {
                     is ProgramBolusCommand -> {
                         remainingPulses = 1
-                        if (requireNotNull(pending).isBasalCorrection) plugin.stopBolusDelivering()
+                        if (stopCorrection && requireNotNull(pending).isBasalCorrection) plugin.stopBolusDelivering()
                     }
                     is GetStatusCommand -> remainingPulses = 0
                     is StopDeliveryCommand -> Unit
@@ -1323,16 +1326,19 @@ class O5PumpPluginTest : TestBaseWithProfile() {
 
         val correction = plugin.executeCustomCommand(CommandDeliverBasalCorrection())
         assertThat(correction.success).isTrue()
-        assertThat(correction.bolusDelivered).isEqualTo(0.0)
+        assertThat(correction.bolusDelivered).isEqualTo(if (stopCorrection) 0.0 else 0.05)
+        verifyNoInteractions(bolusProgressData)
         assertThat(pending).isNull()
-        assertThat(sent.count { it is StopDeliveryCommand }).isEqualTo(1)
+        assertThat(sent.count { it is StopDeliveryCommand }).isEqualTo(if (stopCorrection) 1 else 0)
 
         val bolus = plugin.deliverTreatment(DetailedBolusInfo().also { it.insulin = 0.05; it.bolusType = BS.Type.NORMAL })
 
         assertThat(bolus.success).isTrue()
         assertThat(bolus.bolusDelivered).isEqualTo(0.05)
         assertThat(sent.map { it.javaClass }).containsExactly(
-            ProgramBolusCommand::class.java, StopDeliveryCommand::class.java, ProgramBolusCommand::class.java, GetStatusCommand::class.java
+            ProgramBolusCommand::class.java,
+            if (stopCorrection) StopDeliveryCommand::class.java else GetStatusCommand::class.java,
+            ProgramBolusCommand::class.java, GetStatusCommand::class.java
         ).inOrder()
     }
 

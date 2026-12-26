@@ -121,6 +121,25 @@ class RestartDuringBolusTest : TestBase() {
         assertWithMessage("subsequent basal pulses do not count as bolus").that(restarted.podState.bolusPulsesDelivered).isEqualTo(75)
     }
 
+    @Test
+    fun `a correction pulse after a restart counts as basal`() {
+        newManager().apply {
+            activationProgress = ActivationProgress.COMPLETED
+            podState.pulsesDelivered = 60
+            podState.bolusPulsesDelivered = 59
+            answer(totalPulses = 60, bolusPulsesRemaining = 1)
+            createLastBolus(requestedUnits = 0.05, historyId = 1L, bolusType = BolusType.BASAL_CORRECTION)
+        }
+
+        val restarted = newManager()
+        restarted.onStart()
+        assertWithMessage("restored bolus type").that(restarted.lastBolus?.bolusType).isEqualTo(BolusType.BASAL_CORRECTION)
+        restarted.answer(totalPulses = 61, bolusPulsesRemaining = 0)
+
+        assertWithMessage("correction pulse stays out of the bolus total").that(restarted.podState.bolusPulsesDelivered).isEqualTo(59)
+        assertWithMessage("the total includes the correction pulse").that(restarted.podState.pulsesDelivered).isEqualTo(61)
+    }
+
     private companion object {
 
         const val BOLUS_UNITS = 1.0

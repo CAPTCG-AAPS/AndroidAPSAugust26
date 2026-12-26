@@ -837,10 +837,13 @@ class OmnipodDashPodStateManagerImpl(
             } ?: basalDelivered.takeIf { isActivationCompleted }
         }
 
-        // Update bolus pulses delivered (exclude basal corrections)
+        // The saved bolus type identifies a correction even after the in-memory flag is lost.
+        val lastBolus = podState.lastBolus
+        val countingBolus = lastBolus != null && !lastBolus.deliveryComplete &&
+            lastBolus.bolusType != BolusType.BASAL_CORRECTION && !podState.basalCorrectionInProgress
         podState.bolusPulsesDelivered = podState.bolusPulsesDelivered?.let {
             podState.pulsesDelivered
-                ?.takeIf { podState.lastBolus?.deliveryComplete == false && !podState.basalCorrectionInProgress }
+                ?.takeIf { countingBolus }
                 ?.let { previousTotalPulses ->
                     (it + calculateBolusPulseIncrease(
                         previousTotalPulses,
