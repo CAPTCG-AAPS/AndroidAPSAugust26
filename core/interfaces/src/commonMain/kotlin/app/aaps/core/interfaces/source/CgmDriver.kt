@@ -19,6 +19,9 @@ interface CgmDriver : BgSource {
      * stale BG alarm covers that if readings stop.
      */
     val attention: StateFlow<CgmAttention?>
+
+    /** Insertion time of the current sensor, when reported by the driver. */
+    val sensorInsertionTimestamp: Long? get() = null
 }
 
 /** Why a CGM driver needs the user. */

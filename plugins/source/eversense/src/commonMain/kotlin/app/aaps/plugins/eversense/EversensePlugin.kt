@@ -152,6 +152,11 @@ class EversensePlugin(
 
     override var sensorBatteryLevel = -1
 
+    override val sensorInsertionTimestamp: Long?
+        get() = if (eversense.pairedDeviceId != null && eversense.transmitterIs365()) {
+            eversense.getCurrentState().insertionDate.takeIf { it > 0 }
+        } else null
+
     override val sensorLifetimeHours: Int
         get() = eversense.sensorLifetimeDays()?.let { it * 24 } ?: 0
 
