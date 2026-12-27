@@ -103,6 +103,7 @@ class Eversense365Communicator {
                 saveState(preferences, state)
                 watchers.forEach {
                     it.onCGMRead(EversenseType.EVERSENSE_365, listOf(EversenseCGMResult(live.glucoseInMgDl, live.datetime, live.trend, live.sensorId)))
+                    gatt.deviceId?.let { deviceId -> it.on365LiveGlucose(deviceId, live.datetime) }
                 }
                 publishedTimestamp = live.datetime
             }
@@ -327,17 +328,19 @@ class Eversense365Communicator {
                 }
 
                 // Read active alarms
-                try {
+                val sensorMissing = try {
                     val activeAlarms = gatt.writePacket<GetActiveAlarmsPacket.Response>(GetActiveAlarmsPacket())
                     // Drop unrecognized codes (e.g. the removed TxDocked/TxUndocked 68/69) so they
                     // can't masquerade as a real ongoing alarm - matches the upstream iOS EversenseKit fix.
                     val filteredAlarms = activeAlarms.alarms.filter { it.code != EversenseAlarm.UNKNOWN }
                     state.activeAlarms = filteredAlarms
                     gatt.aapsLogger.debug(LTag.BGSOURCE) { "Active alarms: ${filteredAlarms.map { it.code.name }}" }
+                    filteredAlarms.any { it.code == EversenseAlarm.SENSOR_AWOL }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     gatt.aapsLogger.warn(LTag.BGSOURCE, "Could not read active alarms: $e")
+                    null
                 }
 
                 state.transmitterAlarms = gatt.readAlarmStatus(is365 = true)
@@ -347,8 +350,9 @@ class Eversense365Communicator {
                     putString(StorageKeys.STATE, JSON.encodeToString(state))
                 }
 
-                run {
-                    watchers.forEach { it.onStateChanged(state) }
+                watchers.forEach {
+                    it.onStateChanged(state)
+                    gatt.deviceId?.let { deviceId -> it.on365SensorStatus(deviceId, calibrationInfo.currentPhase, sensorMissing) }
                 }
             } catch (exception: CancellationException) {
                 throw exception

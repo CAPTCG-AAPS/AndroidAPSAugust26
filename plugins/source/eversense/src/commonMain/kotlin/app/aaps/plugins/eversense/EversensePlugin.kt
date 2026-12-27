@@ -10,6 +10,8 @@ import app.aaps.core.interfaces.alerts.Alert
 import app.aaps.core.interfaces.alerts.AlertLifetime
 import app.aaps.core.interfaces.alerts.Alerts
 import app.aaps.core.interfaces.alerts.DosingEffect
+import app.aaps.core.interfaces.concurrent.AapsLock
+import app.aaps.core.interfaces.concurrent.withLock
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.configuration.ExternalOptions
 import app.aaps.core.interfaces.db.PersistenceLayer
@@ -28,6 +30,8 @@ import app.aaps.core.interfaces.source.BgSourceGroup
 import app.aaps.core.interfaces.source.CalibrationMode
 import app.aaps.core.interfaces.source.CgmAttention
 import app.aaps.core.interfaces.source.CgmDriver
+import app.aaps.core.interfaces.source.CgmSensorState
+import app.aaps.core.interfaces.source.CgmWarmup
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.IntNonKey
 import app.aaps.core.keys.LongNonKey
@@ -42,6 +46,7 @@ import app.aaps.plugins.eversense.cloud.Eversense365CloudSync
 import app.aaps.plugins.eversense.cloud.EversenseCloudUploadStatus
 import app.aaps.plugins.eversense.cloud.EversenseCloudUploader
 import app.aaps.plugins.eversense.di.EversenseCentral
+import app.aaps.plugins.eversense.enums.CalibrationPhase
 import app.aaps.plugins.eversense.enums.CalibrationReadiness
 import app.aaps.plugins.eversense.enums.EversenseAlarm
 import app.aaps.plugins.eversense.enums.EversenseType
@@ -74,7 +79,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
@@ -151,6 +158,10 @@ class EversensePlugin(
     }
 
 
+    private val sensorStateLock = AapsLock()
+    private val _sensorState = MutableStateFlow(CgmSensorState())
+    override val sensorState: StateFlow<CgmSensorState> = _sensorState.asStateFlow()
+
     override var sensorBatteryLevel = -1
 
     override val sensorInsertionTimestamp: Long?
@@ -180,6 +191,10 @@ class EversensePlugin(
          * 365 says when an alarm ends. The E3 only pushes its alarms, so this stays empty for it.
          */
         val activeAlarms = mutableSetOf<EversenseAlarm>()
+
+        // Accessed under sensorStateLock. A recovered issue can remain in the transmitter's list until it refreshes.
+        var sensorStatusDeviceId: String? = null
+        var suppressListedMissingSensor = false
     }
 
     @Volatile private var running: Running? = null
@@ -264,7 +279,16 @@ class EversensePlugin(
             .launchIn(scope)
         // Unpaired: the transmitter's alerts are of a transmitter that is gone
         pairing.attention.filter { it == CgmAttention.NOT_PAIRED }
-            .onEach { alerts().resolveAll(EversenseAlertKind.SOURCE) }
+            .onEach {
+                sensorStateLock.withLock {
+                    if (eversense.pairedDeviceId == null) {
+                        running?.sensorStatusDeviceId = null
+                        running?.suppressListedMissingSensor = false
+                        _sensorState.value = CgmSensorState()
+                    }
+                }
+                alerts().resolveAll(EversenseAlertKind.SOURCE)
+            }
             .launchIn(scope)
         // Android can leave out the disconnect callback while Bluetooth is off: reconnect when it is back on. The
         // current state is skipped, the start above has just connected.
@@ -284,7 +308,10 @@ class EversensePlugin(
     override suspend fun onStop() {
         super.onStop()
         running?.scope?.cancel()
-        running = null
+        sensorStateLock.withLock {
+            running = null
+            _sensorState.value = CgmSensorState()
+        }
         eversense.removeWatcher(this)
         eversense.stop()
         sensorBatteryLevel = -1
@@ -408,6 +435,37 @@ class EversensePlugin(
         items = listOf(EversenseBooleanKey.EversenseCloudUploadEnabled, UploadNow.withClick(::requestCloudSync)),
         icon = pluginDescription.icon
     )
+
+    override fun on365SensorStatus(deviceId: String, phase: CalibrationPhase, sensorMissing: Boolean?) {
+        sensorStateLock.withLock {
+            val run = running ?: return
+            if (!deviceId.equals(eversense.pairedDeviceId, ignoreCase = true)) return
+            val sameDevice = deviceId.equals(run.sensorStatusDeviceId, ignoreCase = true)
+            val previous = if (sameDevice) _sensorState.value else CgmSensorState()
+            if (!sameDevice) run.suppressListedMissingSensor = false
+            run.sensorStatusDeviceId = deviceId
+            val problemSince = when (sensorMissing) {
+                null  -> previous.problemSinceMs
+                false -> {
+                    run.suppressListedMissingSensor = false
+                    null
+                }
+                true  -> if (run.suppressListedMissingSensor) null else previous.problemSinceMs ?: dateUtil.now()
+            }
+            val warmup = if (phase == CalibrationPhase.WARMING_UP) CgmWarmup(endsAtMs = null, totalMs = null, saidBySensor = true) else null
+            _sensorState.value = CgmSensorState(warmup = warmup, problemSinceMs = problemSince)
+        }
+    }
+
+    override fun on365LiveGlucose(deviceId: String, timestamp: Long) {
+        sensorStateLock.withLock {
+            val run = running ?: return
+            if (!deviceId.equals(eversense.pairedDeviceId, ignoreCase = true) || dateUtil.now() - timestamp !in 0..FRESH_READING_MS) return
+            if (!deviceId.equals(run.sensorStatusDeviceId, ignoreCase = true)) return
+            if (_sensorState.value.problemSinceMs != null) run.suppressListedMissingSensor = true
+            _sensorState.value = CgmSensorState()
+        }
+    }
 
     override fun onStateChanged(state: EversenseState) {
         val running = running ?: return   // stopped: a late callback changes nothing

@@ -43,11 +43,13 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -269,6 +271,29 @@ internal class RunningConfigurationImplTest {
         second.sensorState.value = CgmSensorState(problemSinceMs = 5_000L)
         runCurrent()
         assertEquals(3, changes)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun switchingAwayFromAReportingSourceRemovesItsSensorState() = runTest {
+        val switches = MutableSharedFlow<EventConfigBuilderChange>()
+        whenever(rxBus.toFlow(EventConfigBuilderChange::class)).thenReturn(switches)
+        whenever(config.initProgressFlow).thenReturn(MutableStateFlow(InitProgress(done = true)))
+        val previous = SourceWithSensors(CgmSensorState(problemSinceMs = 5_000L))
+        whenever(activePlugin.activeBgSource).thenReturn(previous)
+        assertNotNull(sut.hotConfiguration()["sensorState"])
+        val updates = mutableListOf<JsonObject>()
+        sut.hotChanges().onEach { updates += sut.hotConfiguration() }.launchIn(backgroundScope)
+        runCurrent()
+
+        whenever(activePlugin.activeBgSource).thenReturn(SourceWithSensors(CgmSensorState()))
+        switches.emit(EventConfigBuilderChange())
+        runCurrent()
+        assertNull(updates.single()["sensorState"])
+
+        previous.sensorState.value = CgmSensorState(warmup = CgmWarmup(null, null, true))
+        runCurrent()
+        assertEquals(1, updates.size)
     }
 
     /** The publisher starts while the plugins are still being loaded, and the start sends no EventConfigBuilderChange. */

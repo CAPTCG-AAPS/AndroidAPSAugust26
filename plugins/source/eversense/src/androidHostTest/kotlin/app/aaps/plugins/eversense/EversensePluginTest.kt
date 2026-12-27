@@ -17,6 +17,8 @@ import app.aaps.core.interfaces.pump.ble.AdapterState
 import app.aaps.core.interfaces.pump.ble.BleCentral
 import app.aaps.core.interfaces.source.CalibrationMode
 import app.aaps.core.interfaces.source.CgmAttention
+import app.aaps.core.interfaces.source.CgmSensorState
+import app.aaps.core.interfaces.source.CgmWarmup
 import app.aaps.core.interfaces.source.CgmDriver
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.utils.DateUtil
@@ -28,6 +30,7 @@ import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import app.aaps.plugins.eversense.alerts.EversenseAlertKind
 import app.aaps.plugins.eversense.callbacks.EversenseWatcher
+import app.aaps.plugins.eversense.enums.CalibrationPhase
 import app.aaps.plugins.eversense.enums.CalibrationReadiness
 import app.aaps.plugins.eversense.enums.EversenseAlarm
 import app.aaps.plugins.eversense.enums.EversenseTrendArrow
@@ -637,6 +640,82 @@ class EversensePluginTest {
         } finally {
             plugin.onStop()
         }
+    }
+
+    @Test fun the365ReportsWarmupWithoutGuessingAnEndTime(): Unit = runBlocking {
+        val driver = backend()
+        whenever(driver.pairedDeviceId).thenReturn("paired")
+        val source = plugin(backend = driver)
+        source.onStart()
+        try {
+            source.on365SensorStatus("paired", CalibrationPhase.WARMING_UP, sensorMissing = false)
+            assertThat(source.sensorState.value).isEqualTo(CgmSensorState(warmup = CgmWarmup(null, null, true)))
+
+            source.on365SensorStatus("other", CalibrationPhase.DAILY_CALIBRATION, sensorMissing = false)
+            assertThat(source.sensorState.value.warmup).isNotNull()
+            source.on365SensorStatus("paired", CalibrationPhase.DAILY_CALIBRATION, sensorMissing = false)
+            assertThat(source.sensorState.value).isEqualTo(CgmSensorState())
+        } finally {
+            source.onStop()
+        }
+    }
+
+    @Test fun sensorIssueKeepsItsStartAndClearsOnLiveGlucoseOrConfirmedRecovery(): Unit = runBlocking {
+        val driver = backend()
+        whenever(driver.pairedDeviceId).thenReturn("paired")
+        val source = plugin(backend = driver, persistence = recordingPersistence(Channel(Channel.UNLIMITED)))
+        source.onStart()
+        try {
+            fun status(missing: Boolean?) = source.on365SensorStatus("paired", CalibrationPhase.DAILY_CALIBRATION, missing)
+
+            status(true)
+            assertThat(source.sensorState.value.problemSinceMs).isEqualTo(NOW)
+            whenever(dateUtil.now()).thenReturn(NOW + 60_000)
+            status(true)
+            status(null)
+            assertThat(source.sensorState.value.problemSinceMs).isEqualTo(NOW)
+
+            // A log record may have a recent timestamp. Only the current glucose command proves recovery.
+            source.onCGMRead(EversenseType.EVERSENSE_365, listOf(EversenseCGMResult(120, NOW, EversenseTrendArrow.FLAT)))
+            assertThat(source.sensorState.value.problemSinceMs).isEqualTo(NOW)
+            source.on365LiveGlucose("paired", NOW)
+            assertThat(source.sensorState.value).isEqualTo(CgmSensorState())
+            status(true)
+            assertThat(source.sensorState.value).isEqualTo(CgmSensorState())
+
+            status(false)
+            status(true)
+            assertThat(source.sensorState.value.problemSinceMs).isEqualTo(NOW + 60_000)
+            status(false)
+            assertThat(source.sensorState.value).isEqualTo(CgmSensorState())
+        } finally {
+            source.onStop()
+        }
+    }
+
+    @Test fun unpairingAndStoppingClearSharedSensorState(): Unit = runBlocking {
+        val driver = backend()
+        whenever(driver.pairedDeviceId).thenReturn("paired")
+        val attention = MutableStateFlow<CgmAttention?>(null)
+        whenever(pairing.attention).thenReturn(attention)
+        val source = plugin(backend = driver)
+        source.onStart()
+        try {
+            source.on365SensorStatus("paired", CalibrationPhase.WARMING_UP, sensorMissing = false)
+            assertThat(source.sensorState.value.warmup).isNotNull()
+            whenever(driver.pairedDeviceId).thenReturn(null)
+            attention.value = CgmAttention.NOT_PAIRED
+            withTimeout(5_000) { while (source.sensorState.value.warmup != null) delay(10) }
+            source.on365SensorStatus("paired", CalibrationPhase.WARMING_UP, sensorMissing = false)
+            assertThat(source.sensorState.value).isEqualTo(CgmSensorState())
+            attention.value = null
+            whenever(driver.pairedDeviceId).thenReturn("new")
+            source.on365SensorStatus("new", CalibrationPhase.DAILY_CALIBRATION, sensorMissing = true)
+            assertThat(source.sensorState.value.problemSinceMs).isEqualTo(NOW)
+        } finally {
+            source.onStop()
+        }
+        assertThat(source.sensorState.value).isEqualTo(CgmSensorState())
     }
 
     /** Unpaired: the alerts are of a transmitter that is gone. */
