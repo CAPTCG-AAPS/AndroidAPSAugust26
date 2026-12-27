@@ -195,6 +195,7 @@ fun OverviewScreenStacked(
 
             OverviewStatusSection(
                 sensorStatus = statusState.sensorStatus,
+                sensorDetails = statusState.sensorDetails,
                 insulinStatus = statusState.insulinStatus,
                 cannulaStatus = statusState.cannulaStatus,
                 batteryStatus = statusState.batteryStatus,

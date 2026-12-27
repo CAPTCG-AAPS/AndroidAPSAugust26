@@ -20,6 +20,8 @@ import app.aaps.core.interfaces.rx.events.EventInitializationChanged
 import app.aaps.core.interfaces.rx.events.EventNsClientStatusUpdated
 import app.aaps.core.interfaces.source.BgSource
 import app.aaps.core.interfaces.source.CgmDriver
+import app.aaps.core.interfaces.source.CgmSensorState
+import app.aaps.core.interfaces.source.CgmWarmup
 import app.aaps.core.interfaces.stats.TddCalculator
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.DecimalFormatter
@@ -116,7 +118,7 @@ internal class StatusViewModelTest {
 
     private fun newViewModel() = StatusViewModel(
         rh, activePlugin, profileFunction, config, persistenceLayer, dateUtil, rxBus, preferences,
-        tddCalculator, decimalFormatter, processedDeviceStatusData
+        tddCalculator, decimalFormatter, processedDeviceStatusData, mock()
     ).also { viewModels += it }
 
     @Test
@@ -298,6 +300,33 @@ internal class StatusViewModelTest {
         teChanges.emit(emptyList())
         assertThat(awaitValue(finished, 4)).isEqualTo(4)
         assertThat(viewModel.uiState.value.sensorStatus?.age).isEqualTo("0h")
+        screen.cancelAndJoin()
+    }
+
+    @Test
+    fun `client sensor details update and clear without changing sensor age`() = runBlocking<Unit> {
+        givenStatusData()
+        givenSensorAgeHours(100)
+        whenever(config.AAPSCLIENT).thenReturn(true)
+        val state = MutableStateFlow(CgmSensorState())
+        whenever(activePlugin.activeBgSource.sensorState).thenReturn(state)
+        whenever(rh.gs(UiStrings.overview_cgm_warmup_label)).thenReturn("Warm-up")
+        whenever(rh.gs(UiStrings.overview_cgm_warmup_waiting)).thenReturn("Waiting")
+        val viewModel = newViewModel()
+        val screen = show(viewModel)
+
+        withTimeout(5_000) { while (viewModel.uiState.value.sensorStatus == null) delay(10) }
+        val age = viewModel.uiState.value.sensorStatus?.age
+        assertThat(viewModel.uiState.value.sensorDetails).isEmpty()
+
+        state.value = CgmSensorState(warmup = CgmWarmup(endsAtMs = null, totalMs = null, saidBySensor = true))
+        withTimeout(5_000) { while (viewModel.uiState.value.sensorDetails.isEmpty()) delay(10) }
+        assertThat(viewModel.uiState.value.sensorDetails.single().label).isEqualTo("Warm-up")
+        assertThat(viewModel.uiState.value.sensorStatus?.age).isEqualTo(age)
+
+        state.value = CgmSensorState()
+        withTimeout(5_000) { while (viewModel.uiState.value.sensorDetails.isNotEmpty()) delay(10) }
+        assertThat(viewModel.uiState.value.sensorStatus?.age).isEqualTo(age)
         screen.cancelAndJoin()
     }
 

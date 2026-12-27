@@ -138,7 +138,7 @@ class RunningConfigurationPublisher(
             }
             // Hot doc: what runs now. Short debounce so it shows on clients quickly.
             launch {
-                (hotKeyTriggers + forceHotRepublish).merge()
+                (hotKeyTriggers + runningConfigurationKeys.hotChanges() + forceHotRepublish).merge()
                     .debounce(HOT_DEBOUNCE_MS)
                     .collect { publishHotOrRetry() }
             }

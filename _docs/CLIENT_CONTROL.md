@@ -359,7 +359,7 @@ Kept separate so a cold-doc apply (which has no `activeScene` block) **never cle
 
 **Client apply (read-only mirror):**
 - **Cold** → adopt version (notify on mismatch), switch `VirtualPump` to the master's pump type, apply each synced pref via `putRemote` (does **not** echo, §5.2), mirror `isFakingTempsByExtendedBoluses` verbatim to `VirtualPump.fakeDataDetected` (null = older master → leave unchanged), and put `usedAutosensOnMainPhone`. This is a **read-only mirror** — the client must not derive these itself.
-- **Hot** → pass the active-scene snapshot (or null) to `ActiveSceneSync.applyActiveScene()`.
+- **Hot** → apply the active-scene snapshot, eat timer, and optional CGM sensor state. A hot document that omits sensor state clears the client’s previous copy. An older master can continue sending its hot document without this field.
 
 Notable invariants:
 - **Raw value, not mode-adjusted.** `syncedPrefs` serializes the **raw** persisted value (or the computed default when unset), not `preferences.get()`'s mode-adjusted effective value. Each device re-applies the mode rules on read. Simple mode itself is synced, so both phones apply the same rules. The client-control switch is no exception (see §2.9).

@@ -77,9 +77,10 @@ fun OverviewStatusSection(
     statusLightsDef: PreferenceSubScreenDef,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sensorDetails: List<StatusItem> = emptyList()
 ) {
-    val items = listOfNotNull(cannulaStatus, insulinStatus, sensorStatus, batteryStatus)
+    val items = listOfNotNull(cannulaStatus, insulinStatus, sensorStatus) + sensorDetails + listOfNotNull(batteryStatus)
     if (items.isEmpty()) return
     val compactItems = items.filter { it.compactAge || (it.compactLevel && it.level != null) }
 
@@ -154,6 +155,7 @@ fun OverviewStatusSection(
                     val role = LocalClientRole.current
                     StatusSectionContent(
                         sensorStatus = sensorStatus,
+                        sensorDetails = sensorDetails,
                         insulinStatus = insulinStatus,
                         cannulaStatus = cannulaStatus,
                         batteryStatus = batteryStatus,
@@ -280,7 +282,7 @@ private fun CompactStatusItem(item: StatusItem) {
             text = buildAnnotatedString {
                 if (showAge) {
                     withStyle(SpanStyle(color = ageColor)) {
-                        append(item.age)
+                        append(item.compactText ?: item.age)
                     }
                 }
                 if (showLevel) {

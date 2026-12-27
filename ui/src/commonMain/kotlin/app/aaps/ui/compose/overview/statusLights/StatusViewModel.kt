@@ -1,5 +1,8 @@
 package app.aaps.ui.compose.overview.statusLights
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +14,7 @@ import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.nsclient.ProcessedDeviceStatusData
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.ProfileFunction
+import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.pump.PatchPump
 import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.rx.bus.RxBus
@@ -18,6 +22,10 @@ import app.aaps.core.interfaces.rx.events.EventConfigBuilderChange
 import app.aaps.core.interfaces.rx.events.EventInitializationChanged
 import app.aaps.core.interfaces.rx.events.EventNsClientStatusUpdated
 import app.aaps.core.interfaces.source.CgmDriver
+import app.aaps.core.interfaces.source.CgmSecondSensor
+import app.aaps.core.interfaces.source.CgmSensorState
+import app.aaps.core.interfaces.source.CgmWarmup
+import app.aaps.core.interfaces.source.activeBgSourceOrNull
 import app.aaps.core.interfaces.source.SensorLifetime
 import app.aaps.core.interfaces.stats.TddCalculator
 import app.aaps.core.interfaces.utils.DateUtil
@@ -31,6 +39,7 @@ import app.aaps.ui.UiStrings
 import app.aaps.core.ui.compose.StatusLevel
 import app.aaps.core.ui.compose.icons.IcCannulaChange
 import app.aaps.core.ui.compose.icons.IcCgmInsert
+import app.aaps.core.ui.compose.icons.IcGenericCgm
 import app.aaps.core.ui.compose.icons.IcPatchPump
 import app.aaps.core.ui.compose.icons.IcPumpBattery
 import app.aaps.core.ui.compose.icons.IcPumpCartridge
@@ -77,7 +86,8 @@ class StatusViewModel(
     private val preferences: Preferences,
     private val tddCalculator: TddCalculator,
     private val decimalFormatter: DecimalFormatter,
-    private val processedDeviceStatusData: ProcessedDeviceStatusData
+    private val processedDeviceStatusData: ProcessedDeviceStatusData,
+    private val profileUtil: ProfileUtil
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(StatusUiState())
@@ -104,7 +114,8 @@ class StatusViewModel(
         persistenceLayer.databaseClearedFlow.map { },
         // AAPSCLIENT: the reservoir comes from the NS device status
         rxBus.toFlow(EventNsClientStatusUpdated::class).map { },
-        pumpLevelChanges()
+        pumpLevelChanges(),
+        sensorStateChanges()
     )
 
     /**
@@ -123,6 +134,15 @@ class StatusViewModel(
                 merge(pump.reservoirLevel.drop(1), pump.batteryLevel.drop(1)).map { }
             }
 
+    private fun sensorStateFlow() = activePlugin.activeBgSourceOrNull()?.sensorState ?: CgmSensorState.NONE
+
+    private fun sensorStateChanges(): Flow<Unit> =
+        rxBus.toFlow(EventConfigBuilderChange::class)
+            .map { }
+            .onStart { emit(Unit) }
+            .flatMapLatest { sensorStateFlow().drop(1) }
+            .map { }
+
     /** The refresh that is still running, if any. */
     private var refreshJob: Job? = null
 
@@ -140,6 +160,11 @@ class StatusViewModel(
 
             // Build status items (without expensive TDD calculation)
             val sensorStatus = buildSensorStatus()
+            val sensorState = sensorStateFlow().value
+            val sensorDetails = listOfNotNull(
+                sensorState.warmup?.let(::buildWarmUpStatus) ?: sensorState.problemSinceMs?.let(::buildSensorProblemStatus),
+                sensorState.secondSensor?.let(::buildSecondSensorStatus)
+            )
             val insulinStatus = buildInsulinStatus(isPatchPump, pumpDescription.maxReservoirReading.toDouble())
             val cannulaChange = withContext(aapsIoDispatcher) {
                 persistenceLayer.getLastTherapyRecordUpToNow(TE.Type.CANNULA_CHANGE)
@@ -152,6 +177,7 @@ class StatusViewModel(
             _uiState.update { state ->
                 state.copy(
                     sensorStatus = sensorStatus,
+                    sensorDetails = sensorDetails,
                     insulinStatus = insulinStatus,
                     // Preserve previous cannula level while TDD recalculates
                     cannulaStatus = state.cannulaStatus?.let { prev ->
@@ -210,6 +236,105 @@ class StatusViewModel(
             compactLevel = showCgmBattery
         )
     }
+
+    private fun buildWarmUpStatus(warmup: CgmWarmup): StatusItem? {
+        val now = dateUtil.now()
+        if (warmup.isOver(now)) return null
+
+        val remainingMs = warmup.endsAtMs?.let { (it - now).coerceAtLeast(0L) }
+        // Rounded up, so it reads "1 min" until the time is really over and never "0 min" while warming.
+        val age = remainingMs
+            ?.takeIf { it > 0L }
+            ?.let { rh.gs(CoreUiStrings.format_mins, ((it + MINUTE_MS - 1L) / MINUTE_MS).toInt()) }
+            ?: rh.gs(UiStrings.overview_cgm_warmup_waiting)
+        // Part of the warm-up that is done, so the bar fills up as the sensor gets ready.
+        val total = warmup.totalMs
+        val percent = if (total != null && total > 0L && remainingMs != null) {
+            ((total - remainingMs).toFloat() / total).coerceIn(0f, 1f)
+        } else -1f
+
+        return StatusItem(
+            label = rh.gs(UiStrings.overview_cgm_warmup_label),
+            age = age,
+            ageStatus = StatusLevel.UNSPECIFIED,
+            agePercent = percent,
+            icon = Icons.Filled.HourglassTop,
+            compactLevel = false
+        )
+    }
+
+    /**
+     * The sensor in use sends no usable glucose value, for any source that reports it: "Sensor issue, since 14:05".
+     * Shown from the first report, so the user sees on the overview why no glucose comes. The alert of the source comes
+     * later, because the problem often passes by itself. Null for every other source and when the problem is over.
+     */
+    private fun buildSensorProblemStatus(since: Long): StatusItem {
+        return StatusItem(
+            label = rh.gs(UiStrings.overview_cgm_problem_label),
+            age = rh.gs(UiStrings.overview_cgm_problem_since, clockTime(since)),
+            ageStatus = StatusLevel.WARNING,
+            agePercent = -1f,
+            icon = Icons.Filled.Warning,
+            compactLevel = false
+        )
+    }
+
+    /**
+     * A second sensor that warms up next to the one in use, for any source that supports it.
+     * Shows how far it is, and its last value with the time of it: that is the only sign that a sensor whose
+     * values do not go to the loop is really working, and the user can compare it with the glucose in use.
+     *
+     * The source owns the rule for when the sensor may be used and publishes the end of the wait. This
+     * screen has no copy of that rule, so it cannot show a different time than the one that counts.
+     *
+     * The collapsed view has no room for these words. It says only that there is a pre-soak sensor, and when it is ready.
+     */
+    private fun buildSecondSensorStatus(sensor: CgmSecondSensor): StatusItem {
+        val now = dateUtil.now()
+        val settleRemainingMs = sensor.readyAtMs?.let { it - now }?.takeIf { it > 0L }
+        val age = when (sensor.phase) {
+            CgmSecondSensor.Phase.WARMUP   -> rh.gs(UiStrings.overview_second_sensor_warmup)
+            // Without a switch for the user, the source takes the sensor into use by itself.
+            CgmSecondSensor.Phase.READY    -> rh.gs(if (sensor.switchedByUser) UiStrings.overview_second_sensor_ready else UiStrings.overview_second_sensor_ready_auto)
+            // Whole hours, rounded up: "ready in 1 h" until the last minute, never "ready in 0 h".
+            // With no time left the source still waits for enough readings.
+            CgmSecondSensor.Phase.SETTLING ->
+                settleRemainingMs
+                    ?.let { rh.gs(UiStrings.overview_second_sensor_ready_in, rh.gs(CoreUiStrings.units_format_hours, ((it + HOUR_MS - 1L) / HOUR_MS).toInt())) }
+                    ?: rh.gs(UiStrings.overview_second_sensor_waiting_readings)
+        }
+        val ageMs = sensor.startedAtMs?.let { (now - it).coerceAtLeast(0L) }
+        val percent = if (sensor.phase == CgmSecondSensor.Phase.SETTLING && settleRemainingMs != null && ageMs != null) {
+            (ageMs.toFloat() / (ageMs + settleRemainingMs)).coerceIn(0f, 1f)
+        } else -1f
+
+        return StatusItem(
+            label = rh.gs(UiStrings.overview_second_sensor_label),
+            age = age,
+            ageStatus = if (sensor.phase == CgmSecondSensor.Phase.READY) StatusLevel.NORMAL else StatusLevel.UNSPECIFIED,
+            agePercent = percent,
+            level = secondSensorEvidence(sensor),
+            icon = IcGenericCgm,
+            compactText = rh.gs(if (sensor.phase == CgmSecondSensor.Phase.READY) UiStrings.overview_second_sensor_short_ready else UiStrings.overview_second_sensor_short),
+            compactLevel = false
+        )
+    }
+
+    /** The last value of the second sensor. Before the first one: how many it has sent, when the source counts them. */
+    private fun secondSensorEvidence(sensor: CgmSecondSensor): String? {
+        val value = sensor.lastValueMgdl
+        val at = sensor.lastValueAtMs
+        return if (value != null && at != null) rh.gs(UiStrings.overview_second_sensor_last_value, profileUtil.fromMgdlToStringWithUnits(value), clockTime(at))
+        else sensor.readings?.let { rh.gs(UiStrings.overview_second_sensor_readings, it) }
+    }
+
+    /**
+     * The time of [at], with the date when it is [CLOCK_TIME_ALONE_MS] ago or more. A value from yesterday 14:05 must not
+     * look like one of five minutes ago: a pre-soak takes many hours, and a client keeps the last state of a master that
+     * is offline.
+     */
+    private fun clockTime(at: Long): String =
+        if (dateUtil.now() - at < CLOCK_TIME_ALONE_MS) dateUtil.timeString(at) else dateUtil.dateAndTimeString(at)
 
     private suspend fun buildInsulinStatus(isPatchPump: Boolean, maxReading: Double): StatusItem {
         val event = withContext(aapsIoDispatcher) {
@@ -355,3 +480,7 @@ class StatusViewModel(
         }
     }
 }
+
+private const val MINUTE_MS = 60_000L
+private const val HOUR_MS = 60L * MINUTE_MS
+private const val CLOCK_TIME_ALONE_MS = 12L * HOUR_MS

@@ -8,6 +8,7 @@ import androidx.compose.runtime.Immutable
 @Immutable
 data class StatusUiState(
     val sensorStatus: StatusItem? = null,
+    val sensorDetails: List<StatusItem> = emptyList(),
     val insulinStatus: StatusItem? = null,
     val cannulaStatus: StatusItem? = null,
     val batteryStatus: StatusItem? = null,

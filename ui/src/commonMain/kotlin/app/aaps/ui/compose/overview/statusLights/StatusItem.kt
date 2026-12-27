@@ -19,6 +19,7 @@ data class StatusItem(
     val levelStatus: StatusLevel = StatusLevel.UNSPECIFIED,
     val levelPercent: Float = -1f, // -1 means no level, 0-1 for progress (inverted: 100% = empty/critical)
     val icon: ImageVector,
+    val compactText: String? = null,
     val compactAge: Boolean = true,     // Show age in collapsed view
     val compactLevel: Boolean = true,   // Show level in collapsed view
     val expandedLevel: Boolean = true   // Show level in expanded view

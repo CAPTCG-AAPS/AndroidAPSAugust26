@@ -48,7 +48,8 @@ internal fun StatusSectionContent(
     onSensorInsertClick: (() -> Unit)? = null,
     onFillClick: (() -> Unit)? = null,
     onInsulinChangeClick: (() -> Unit)? = null,
-    onBatteryChangeClick: (() -> Unit)? = null
+    onBatteryChangeClick: (() -> Unit)? = null,
+    sensorDetails: List<StatusItem> = emptyList()
 ) {
     val addLabel = stringResource(CoreUiStrings.add)
     val cannulaChangeLabel = stringResource(CoreUiStrings.btn_status_cannula_change)
@@ -69,7 +70,11 @@ internal fun StatusSectionContent(
     sensorStatus?.let {
         StatusRow(item = it, actionLabel = addLabel, onActionClick = onSensorInsertClick)
     }
-    if (sensorStatus != null && batteryStatus != null) {
+    sensorDetails.forEach { detail ->
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        StatusRow(item = detail)
+    }
+    if ((sensorStatus != null || sensorDetails.isNotEmpty()) && batteryStatus != null) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
     batteryStatus?.let {

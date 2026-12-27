@@ -1,8 +1,13 @@
 package app.aaps.core.interfaces.source
 
 import app.aaps.core.interfaces.plugin.ActivePlugin
+import kotlinx.coroutines.flow.StateFlow
 
 interface BgSource {
+
+    /** Sensor status that this source can report to Overview and paired clients. */
+    val sensorState: StateFlow<CgmSensorState>
+        get() = CgmSensorState.NONE
 
     /**
      *  Sensor battery level in %

@@ -109,6 +109,7 @@ class RunningConfigurationPublisherTest {
         val keys = mock<RunningConfigurationKeys>()
         whenever(keys.observableKeys()).thenReturn(emptyList())
         whenever(keys.hotKeys()).thenReturn(emptyList())
+        whenever(keys.hotChanges()).thenReturn(emptyFlow())
         val rxBus = mock<RxBus>()
         whenever(rxBus.toFlow(EventConfigBuilderChange::class)).thenReturn(emptyFlow())
         val config = mock<Config>()
