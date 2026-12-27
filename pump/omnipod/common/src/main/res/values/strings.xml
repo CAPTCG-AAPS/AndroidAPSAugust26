@@ -216,7 +216,7 @@
     <string name="omnipod_common_unknown">Unknown state for the command</string>
     <string name="omnipod_5_name">Omnipod 5</string>
     <string name="omnipod_5_name_short">O5</string>
-    <string name="omnipod_5_pump_description">Omnipod 5 patch pump, running as a manual pod under AAPS\'s control.</string>
+    <string name="omnipod_5_pump_description">Omnipod 5 patch pump (Bluetooth-enabled model with a transparent needle cap), running as a manual pod under AAPS\'s control.</string>
     <string name="omnipod_5_certificate_store">Certificate store</string>
     <string name="omnipod_5_certificate_store_setup">Omnipod 5 Certificate Store</string>
     <string name="omnipod_5_pod_activation_wizard_start_pod_activation_text">Fill a new Pod
