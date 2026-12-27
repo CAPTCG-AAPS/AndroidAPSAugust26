@@ -15,6 +15,7 @@ import app.aaps.core.ui.compose.StatusLevel
 import app.aaps.core.ui.compose.pump.PumpInfoRow
 import app.aaps.pump.omnipod.common.O5PumpPlugin
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.ActivationProgress
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.AlarmType
 import app.aaps.pump.omnipod.common.bledriver.pod.definition.PodStatus
 import app.aaps.pump.omnipod.common.bledriver.pod.state.O5PodStateManager
 import com.google.common.truth.Truth.assertThat
@@ -170,7 +171,15 @@ internal class O5OverviewViewModelTest {
         whenever(rh.gs(CommonR.string.omnipod_common_pod_management_button_activate_pod)).thenReturn("Activate pod")
         whenever(rh.gs(CommonR.string.omnipod_common_pod_management_button_deactivate_pod)).thenReturn("Deactivate pod")
 
-        val actions = createViewModel().uiState.value.managementActions
+        whenever(podStateManager.alarmType).thenReturn(if (status == PodStatus.LUMP_OF_COAL) AlarmType.NONE else null)
+        whenever(rh.gs(CoreUiR.string.errors)).thenReturn("Errors")
+        whenever(rh.gs(CommonR.string.omnipod_common_error_pod_fault_activation_time_exceeded)).thenReturn("Activation time exceeded")
+        whenever(rh.gs(CommonR.string.omnipod_common_pod_status_pod_fault)).thenReturn("Pod Fault")
+
+        val state = createViewModel().uiState.value
+        val error = state.infoRows.filterIsInstance<PumpInfoRow>().first { it.label == "Errors" }
+        assertThat(error.value).isEqualTo(if (status == PodStatus.LUMP_OF_COAL) "Activation time exceeded" else "Pod Fault")
+        val actions = state.managementActions
 
         assertThat(actions.first { it.label == "Activate pod" }.visible).isFalse()
         val deactivate = actions.first { it.label == "Deactivate pod" }

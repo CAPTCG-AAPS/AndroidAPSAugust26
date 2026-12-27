@@ -329,6 +329,22 @@ internal class O5OmnipodWizardViewModelTest {
     }
 
     @Test
+    fun `ALARM without a fault code offers Deactivate Pod`() {
+        whenever(podStateManager.ltk).thenReturn(byteArrayOf(1))
+        whenever(podStateManager.controllerId).thenReturn(123L)
+        whenever(podStateManager.podId).thenReturn(456L)
+        whenever(podStateManager.alarmType).thenReturn(AlarmType.NONE)
+        whenever(podStateManager.podStatus).thenReturn(PodStatus.CLUTCH_DRIVE_ENGAGED)
+
+        assertThat(sut.shouldOfferDeactivationAfterActivationFailure()).isFalse()
+
+        whenever(podStateManager.podStatus).thenReturn(PodStatus.ALARM)
+        whenever(podStateManager.alarmType).thenReturn(null)
+
+        assertThat(sut.shouldOfferDeactivationAfterActivationFailure()).isTrue()
+    }
+
+    @Test
     fun profileGateStep_hasNoBodyTextResource() {
         // PROFILE_GATE uses its own composable and returns the literal 0 (deterministic, no R lookup).
         assertThat(sut.getTextForStep(OmnipodWizardStep.PROFILE_GATE)).isEqualTo(0)

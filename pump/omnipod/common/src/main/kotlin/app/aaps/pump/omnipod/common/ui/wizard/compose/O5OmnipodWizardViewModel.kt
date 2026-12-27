@@ -1,5 +1,6 @@
 package app.aaps.pump.omnipod.common.ui.wizard.compose
 
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.isFault
 import app.aaps.pump.omnipod.common.O5PumpPlugin
 import app.aaps.pump.omnipod.common.ui.activationErrorText
 
@@ -401,7 +402,7 @@ class O5OmnipodWizardViewModel @AssistedInject constructor(
 
     override fun discardPod() = pump.discardPod()
 
-    override fun isPodInAlarm(): Boolean = podStateManager.alarmType != null || podStateManager.podStatus == PodStatus.ALARM
+    override fun isPodInAlarm(): Boolean = podStateManager.alarmType.isFault() || podStateManager.podStatus == PodStatus.ALARM
 
     override fun isPodActivationTimeExceeded(): Boolean = podStateManager.isPodActivationTimeExceeded
 

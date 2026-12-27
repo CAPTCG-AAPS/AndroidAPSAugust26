@@ -1,5 +1,7 @@
 package app.aaps.pump.omnipod.dash
 
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.isFault
+import app.aaps.pump.omnipod.common.ui.podFaultTextOrNull
 import app.aaps.core.interfaces.pump.PatchPump
 import app.aaps.core.interfaces.pump.PendingPatchChange
 import android.os.Handler
@@ -427,9 +429,9 @@ class OmnipodDashPumpPlugin(
                 }
             }
             if (!podStateManager.alarmSynced) {
-                podStateManager.alarmType?.let {
-                    val faultText = rh.gs(CommonR.string.omnipod_common_pod_status_pod_fault_description, it.code, it.toString()) +
-                        (podStateManager.pdmRef?.let { ref -> "\n" + rh.gs(CommonR.string.omnipod_common_pdm_ref, ref) } ?: "")
+                podFaultTextOrNull(rh, podStateManager.alarmType, podStateManager.podStatus)?.let { description ->
+                    val ref = podStateManager.pdmRef?.takeIf { podStateManager.alarmType.isFault() }
+                    val faultText = description + (ref?.let { "\n" + rh.gs(CommonR.string.omnipod_common_pdm_ref, it) } ?: "")
                     if (!commandQueue.isCustomCommandInQueue(CommandDeactivatePod::class)) {
                         showNotification(
                             NotificationId.OMNIPOD_POD_FAULT,

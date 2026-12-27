@@ -1,5 +1,7 @@
 package app.aaps.pump.omnipod.common.ui.compose
 
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.isFault
+import app.aaps.pump.omnipod.common.ui.podFaultTextOrNull
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Delete
@@ -245,9 +247,11 @@ class O5OverviewViewModel(
             add(PumpInfoRow(label = rh.gs(CommonR.string.omnipod_common_overview_pod_active_alerts), value = alertsText))
 
             val errors = buildList {
-                podStateManager.alarmType?.let { alarm ->
-                    add(rh.gs(CommonR.string.omnipod_common_pod_status_pod_fault_description, alarm.value, alarm.toString()))
-                    faultTimeText()?.let { add(rh.gs(CommonR.string.omnipod_common_two_strings_concatenated_by_colon, rh.gs(CommonR.string.omnipod_common_pod_fault_time_label), it)) }
+                podFaultTextOrNull(rh, podStateManager.alarmType, podStateManager.podStatus)?.let { text ->
+                    add(text)
+                    if (podStateManager.alarmType.isFault()) {
+                        faultTimeText()?.let { add(rh.gs(CommonR.string.omnipod_common_two_strings_concatenated_by_colon, rh.gs(CommonR.string.omnipod_common_pod_fault_time_label), it)) }
+                    }
                 }
             }
             val errorsText = if (errors.isEmpty()) PLACEHOLDER else errors.joinToString("\n")
@@ -307,7 +311,7 @@ class O5OverviewViewModel(
 
     private fun buildManagementActions(): List<ScreenAction> {
         val activated = podStateManager.activationProgress == ActivationProgress.COMPLETED
-        val activationCannotFinish = podStateManager.alarmType != null || podStateManager.podStatus == PodStatus.ALARM ||
+        val activationCannotFinish = podStateManager.alarmType.isFault() || podStateManager.podStatus == PodStatus.ALARM ||
             podStateManager.isPodActivationTimeExceeded
 
         return listOf(
@@ -356,7 +360,7 @@ class O5OverviewViewModel(
     fun patchChangeEvent(): OmnipodOverviewEvent {
         val paired = podStateManager.bluetoothAddress != null || podStateManager.ltk != null
         val status = podStateManager.podStatus
-        val activationFailed = podStateManager.alarmType != null || status == PodStatus.ALARM || status?.isActivationTimeExceeded() == true
+        val activationFailed = podStateManager.alarmType.isFault() || status == PodStatus.ALARM || status?.isActivationTimeExceeded() == true
         return if (podStateManager.activationProgress == ActivationProgress.COMPLETED || (paired && activationFailed)) {
             OmnipodOverviewEvent.StartDeactivation
         } else {
@@ -402,7 +406,7 @@ class O5OverviewViewModel(
 
     private fun buildPodStatusLevel(): StatusLevel = when {
         podStateManager.activationProgress != ActivationProgress.COMPLETED ||
-            podStateManager.alarmType != null || podStateManager.deliverySuspended -> StatusLevel.CRITICAL
+            podStateManager.alarmType.isFault() || podStateManager.deliverySuspended -> StatusLevel.CRITICAL
         podStateManager.pendingDoseCommand != null                                 -> StatusLevel.WARNING
         else                                                                       -> StatusLevel.NORMAL
     }

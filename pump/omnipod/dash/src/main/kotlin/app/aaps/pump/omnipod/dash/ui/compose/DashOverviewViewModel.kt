@@ -1,5 +1,7 @@
 package app.aaps.pump.omnipod.dash.ui.compose
 
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.isFault
+import app.aaps.pump.omnipod.common.ui.podFaultTextOrNull
 import android.content.Context
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -301,8 +303,8 @@ class DashOverviewViewModel(
 
             // Errors
             val errors = buildList {
-                podStateManager.alarmType?.let {
-                    add(rh.gs(CommonR.string.omnipod_common_pod_status_pod_fault_description, it.value, it.toString()))
+                podFaultTextOrNull(rh, podStateManager.alarmType, podStateManager.podStatus)?.let { text ->
+                    add(text)
                 }
             }
             val errorsText = if (errors.isEmpty()) PLACEHOLDER else errors.joinToString("\n")
@@ -383,7 +385,7 @@ class DashOverviewViewModel(
     private fun buildManagementActions(): List<ScreenAction> {
         isQueueEmpty()
         val podStatus = podStateManager.podStatus
-        val activationCannotFinish = podStateManager.alarmType != null || podStatus == PodStatus.ALARM || podStatus?.isActivationTimeExceeded() == true
+        val activationCannotFinish = podStateManager.alarmType.isFault() || podStatus == PodStatus.ALARM || podStatus?.isActivationTimeExceeded() == true
 
         return listOf(
             ScreenAction(
@@ -437,7 +439,7 @@ class DashOverviewViewModel(
     fun patchChangeEvent(): OmnipodOverviewEvent {
         val paired = podStateManager.bluetoothAddress != null || podStateManager.ltk != null
         val status = podStateManager.podStatus
-        val activationFailed = podStateManager.alarmType != null || status == PodStatus.ALARM || status?.isActivationTimeExceeded() == true
+        val activationFailed = podStateManager.alarmType.isFault() || status == PodStatus.ALARM || status?.isActivationTimeExceeded() == true
         return if (podStateManager.isActivationCompleted || (paired && activationFailed)) {
             OmnipodOverviewEvent.StartDeactivation
         } else {

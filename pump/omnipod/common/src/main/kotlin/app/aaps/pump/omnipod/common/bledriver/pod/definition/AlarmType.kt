@@ -228,3 +228,6 @@ enum class PdmFaultCategory(val tt: Int) {
     OCCLUDED(17),
     POD_ERROR(19)
 }
+
+/** Whether the pod reported a fault code. The zero code means no fault. */
+fun AlarmType?.isFault(): Boolean = this != null && this != AlarmType.NONE

@@ -1,5 +1,6 @@
 package app.aaps.pump.omnipod.common
 
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.isFault
 import app.aaps.core.interfaces.pump.PatchPump
 import app.aaps.core.interfaces.pump.PendingPatchChange
 import androidx.annotation.VisibleForTesting
@@ -562,7 +563,7 @@ class O5PumpPlugin @Inject constructor(
 
         // Fall back to the pod status itself when the fault code could not be read, so the user
         // is still told the pod has stopped rather than told nothing.
-        val description = podStateManager.alarmType?.toString()
+        val description = podStateManager.alarmType?.takeIf { it.isFault() }?.toString()
             ?: if (podStateManager.isPodActivationTimeExceeded) {
                 rh.gs(R.string.omnipod_common_error_pod_fault_activation_time_exceeded)
             } else {

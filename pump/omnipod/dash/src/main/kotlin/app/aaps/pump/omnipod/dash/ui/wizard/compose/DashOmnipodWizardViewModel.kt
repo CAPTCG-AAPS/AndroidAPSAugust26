@@ -1,5 +1,6 @@
 package app.aaps.pump.omnipod.dash.ui.wizard.compose
 
+import app.aaps.pump.omnipod.common.bledriver.pod.definition.isFault
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
@@ -228,7 +229,7 @@ class DashOmnipodWizardViewModel(
         notificationManager.dismiss(NotificationId.OMNIPOD_POD_FAULT)
     }
 
-    override fun isPodInAlarm(): Boolean = podStateManager.alarmType != null || podStateManager.podStatus == PodStatus.ALARM
+    override fun isPodInAlarm(): Boolean = podStateManager.alarmType.isFault() || podStateManager.podStatus == PodStatus.ALARM
 
     override fun isPodActivationTimeExceeded(): Boolean = podStateManager.podStatus?.isActivationTimeExceeded() == true
 
