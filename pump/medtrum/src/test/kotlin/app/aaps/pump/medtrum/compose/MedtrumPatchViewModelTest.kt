@@ -6,6 +6,7 @@ import app.aaps.core.data.ue.Sources
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.insulin.InsulinManager
 import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileRepository
 import app.aaps.core.interfaces.profile.ProfileStore
@@ -51,8 +52,7 @@ import org.mockito.kotlin.whenever
  *
  * The VM owns its OWN CoroutineScope (Dispatchers.Default + SupervisorJob). Its init{} launches two
  * collectors on `medtrumPump.connectionStateFlow` / `pumpStateFlow`; both must be stubbed or the
- * collector coroutine NPEs on a null flow. Those collectors are no-ops while `patchStep` is null
- * (which it is at construction and throughout these tests), so they never race the assertions below.
+ * collector coroutine NPEs on a null flow. Setup waits for both initial values before tests advance the wizard.
  * StandardTestDispatcher is installed as Main so any viewModelScope work stays deferred.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -91,6 +91,10 @@ internal class MedtrumPatchViewModelTest {
             aapsLogger, medtrumPlugin, commandQueue, medtrumPump, insulinManager,
             profileFunction, profileRepository, preferences, persistenceLayer, bleTransport, rh, rxBus, bleCentral
         )
+
+        // A late initial NONE can reset the setup step after a test has advanced the wizard.
+        verify(aapsLogger, timeout(2000)).debug(LTag.PUMP, "MedtrumPatchViewModel connectionStateFlow: DISCONNECTED")
+        verify(aapsLogger, timeout(2000)).debug(LTag.PUMP, "MedtrumPatchViewModel pumpStateFlow: NONE")
     }
 
     /** The message of the one dialog the wizard sent. */
