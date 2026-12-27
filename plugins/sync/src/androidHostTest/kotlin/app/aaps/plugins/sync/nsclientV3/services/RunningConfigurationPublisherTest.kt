@@ -229,6 +229,40 @@ class RunningConfigurationPublisherTest {
     }
 
     @Test
+    fun `failed hot uploads back off and retry with the latest state`() = runTest {
+        stubPollMode()
+        whenever(authorizedRepository.current(any())).thenReturn(emptyList())
+        whenever(runningConfiguration.configuration()).thenReturn(buildJsonObject { put("syncedPrefs", syncedPrefs) })
+        val initial = buildJsonObject { put("eatReminder", "initial") }
+        val updated = buildJsonObject { put("eatReminder", "updated") }
+        val latest = buildJsonObject { put("eatReminder", "latest") }
+        whenever(runningConfiguration.hotConfiguration()).thenReturn(initial, updated, latest)
+        whenever(nsAndroidClient.updateSettings(eq(SettingsIdentifiers.COLD), any())).thenReturn(response(200))
+        whenever(nsAndroidClient.updateSettings(eq(SettingsIdentifiers.STATE), any()))
+            .thenReturn(response(500), response(500), response(200))
+        val sut = publisher()
+        sut.start(backgroundScope)
+        runCurrent()
+
+        advanceTimeBy(30_999L)
+        verify(nsAndroidClient, times(1)).updateSettings(eq(SettingsIdentifiers.STATE), any())
+        advanceTimeBy(2L)
+        verify(nsAndroidClient, times(2)).updateSettings(eq(SettingsIdentifiers.STATE), any())
+        advanceTimeBy(60_998L)
+        verify(nsAndroidClient, times(2)).updateSettings(eq(SettingsIdentifiers.STATE), any())
+        advanceTimeBy(2L)
+        val docs = argumentCaptor<JsonObject>()
+        verify(nsAndroidClient, times(3)).updateSettings(eq(SettingsIdentifiers.STATE), docs.capture())
+        assertThat(docs.allValues.map { openSigned(SettingsIdentifiers.STATE, it) })
+            .containsExactly(initial, updated, latest).inOrder()
+
+        advanceTimeBy(20L * 60L * 1000L)
+        verify(nsAndroidClient, times(3)).updateSettings(eq(SettingsIdentifiers.STATE), any())
+        verify(nsAndroidClient, times(1)).updateSettings(eq(SettingsIdentifiers.COLD), any())
+        sut.stop()
+    }
+
+    @Test
     fun `a failed upload is tried again, each time waiting twice as long, until it goes through`() = runTest {
         stubPollMode()
         whenever(authorizedRepository.current(any())).thenReturn(listOf(client("new", ClientState.Active)))
