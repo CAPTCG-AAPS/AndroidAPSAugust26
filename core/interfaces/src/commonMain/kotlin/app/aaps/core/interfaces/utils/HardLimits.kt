@@ -34,10 +34,10 @@ interface HardLimits {
         val LIMIT_TEMP_MAX_BG = 72.0..270.0
         val LIMIT_TEMP_TARGET_BG = 72.0..200.0
         val LIMIT_DIA = mapOf(
-            AgeType.CHILD to 5.0..9.0,
-            AgeType.TEENAGE to 5.0..9.0,
-            AgeType.ADULT to 5.0..9.0,
-            AgeType.RESISTANT_ADULT to 5.0..9.0,
+            AgeType.CHILD to 5.0..10.0,
+            AgeType.TEENAGE to 5.0..10.0,
+            AgeType.ADULT to 5.0..10.0,
+            AgeType.RESISTANT_ADULT to 5.0..10.0,
             AgeType.PREGNANT to 5.0..10.0
         )
         val LIMIT_PEAK = 35..120 // min

@@ -1,5 +1,6 @@
 package app.aaps.pump.omnipod.dash.ui.compose
 
+import app.aaps.core.interfaces.pump.PumpRate
 import android.content.Context
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.interfaces.configuration.Config
@@ -118,6 +119,53 @@ internal class DashOverviewViewModelTest {
         preferences, profileFunction, notificationManager, uiInteraction, config,
         aapsLogger, ch, context
     )
+
+    @Test
+    fun `an activated saved pod with no status still opens the overview`() {
+        val savedPod = """{"activationProgress":"COMPLETED","uniqueId":123}"""
+        whenever(preferences.getIfExists(DashStringNonPreferenceKey.PodState)).thenReturn(savedPod)
+        whenever(preferences.get(DashStringNonPreferenceKey.PodState)).thenReturn(savedPod)
+        podStateManager = OmnipodDashPodStateManagerImpl(aapsLogger, rxBus, preferences)
+        whenever(rh.gs(any<Int>(), anyVararg<Any>())).thenReturn("value")
+        whenever(rh.gs(CommonR.string.omnipod_common_overview_pod_status)).thenReturn("Pod status")
+
+        val rows = createViewModel().uiState.value.infoRows.filterIsInstance<PumpInfoRow>()
+
+        assertThat(rows.single { it.label == "Pod status" }.value).isEqualTo("-")
+    }
+
+    @Test
+    fun `a saved basal program from Main-Add-Pump05 opens with its original basal rate`() {
+        val savedPod = """{"activationProgress":"COMPLETED","podStatus":"RUNNING_ABOVE_MIN_VOLUME","uniqueId":123,
+            "basalProgram":{"mutableSegmentsOrNull":[{"startSlotIndex":0,"endSlotIndex":48,"basalRateInHundredthUnitsPerHour":125}]}}"""
+        whenever(preferences.getIfExists(DashStringNonPreferenceKey.PodState)).thenReturn(savedPod)
+        whenever(preferences.get(DashStringNonPreferenceKey.PodState)).thenReturn(savedPod)
+        podStateManager = OmnipodDashPodStateManagerImpl(aapsLogger, rxBus, preferences)
+        whenever(rh.gs(any<Int>(), anyVararg<Any>())).thenReturn("value")
+        whenever(omnipodDashPumpPlugin.model()).thenReturn(PumpType.OMNIPOD_DASH)
+        whenever(rh.gs(CommonR.string.omnipod_common_overview_base_basal_rate)).thenReturn("Base basal rate")
+        whenever(ch.basalRateString(PumpRate(1.25), isAbsolute = true)).thenReturn("1.25 U/h")
+
+        val rows = createViewModel().uiState.value.infoRows.filterIsInstance<PumpInfoRow>()
+
+        assertThat(rows.single { it.label == "Base basal rate" }.value).isEqualTo("1.25 U/h")
+        assertThat(podStateManager.basalProgram?.hourlyRates()).isEqualTo(List(24) { 1.25 })
+    }
+
+    @Test
+    fun `an activated pod without saved basal segments displays an unavailable rate`() {
+        val savedPod = """{"activationProgress":"COMPLETED","podStatus":"RUNNING_ABOVE_MIN_VOLUME",
+            "uniqueId":123,"basalProgram":{}}"""
+        whenever(preferences.getIfExists(DashStringNonPreferenceKey.PodState)).thenReturn(savedPod)
+        whenever(preferences.get(DashStringNonPreferenceKey.PodState)).thenReturn(savedPod)
+        podStateManager = OmnipodDashPodStateManagerImpl(aapsLogger, rxBus, preferences)
+        whenever(rh.gs(any<Int>(), anyVararg<Any>())).thenReturn("value")
+        whenever(rh.gs(CommonR.string.omnipod_common_overview_base_basal_rate)).thenReturn("Base basal rate")
+
+        val rows = createViewModel().uiState.value.infoRows.filterIsInstance<PumpInfoRow>()
+
+        assertThat(rows.single { it.label == "Base basal rate" }.value).isEqualTo("-")
+    }
 
     @Test
     fun `discard removes the Bluetooth bond before clearing pod state`() {

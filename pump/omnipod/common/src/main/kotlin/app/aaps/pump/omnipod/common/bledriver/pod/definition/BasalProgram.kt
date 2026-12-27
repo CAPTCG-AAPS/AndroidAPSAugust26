@@ -1,5 +1,6 @@
 package app.aaps.pump.omnipod.common.bledriver.pod.definition
 
+import com.google.gson.annotations.SerializedName
 import java.util.Calendar
 import java.util.Collections
 
@@ -7,6 +8,8 @@ class BasalProgram(
     segments: List<Segment>
 ) {
 
+    // Main-Add-Pump05 stored this list under its private backing field name.
+    @field:SerializedName(value = "segments", alternate = ["mutableSegmentsOrNull"])
     val segments: MutableList<Segment> = segments.toMutableList()
         get() = Collections.unmodifiableList(field)
 

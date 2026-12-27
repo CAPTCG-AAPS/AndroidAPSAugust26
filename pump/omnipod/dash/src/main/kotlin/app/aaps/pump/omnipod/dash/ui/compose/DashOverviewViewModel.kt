@@ -18,6 +18,7 @@ import androidx.lifecycle.viewModelScope
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.pump.PumpInsulin
@@ -273,12 +274,14 @@ class DashOverviewViewModel(
             }
 
             // Base basal rate
-            val basalText = if (podStateManager.basalProgram != null && !podStateManager.isSuspended) {
-                ch.basalRateString(
-                    rate = PumpRate(omnipodDashPumpPlugin.model().determineCorrectBasalSize(podStateManager.basalProgram!!.rateAt(System.currentTimeMillis()))),
-                    isAbsolute = true
-                )
-            } else PLACEHOLDER
+            val basalText = if (podStateManager.isSuspended) PLACEHOLDER else {
+                displayedBasalRate()?.let { rate ->
+                    ch.basalRateString(
+                        rate = PumpRate(omnipodDashPumpPlugin.model().determineCorrectBasalSize(rate)),
+                        isAbsolute = true
+                    )
+                } ?: PLACEHOLDER
+            }
             add(PumpInfoRow(label = rh.gs(CommonR.string.omnipod_common_overview_base_basal_rate), value = basalText))
 
             // Temp basal
@@ -290,9 +293,9 @@ class DashOverviewViewModel(
             add(PumpInfoRow(label = rh.gs(CoreUiR.string.reservoir_label), value = reservoirText, level = reservoirLevel))
 
             // Total delivered
-            val totalDelivered = if (podStateManager.isActivationCompleted && podStateManager.pulsesDelivered != null) {
-                ch.insulinAmountString(PumpInsulin(podStateManager.pulsesDelivered!! * PodConstants.POD_PULSE_BOLUS_UNITS))
-            } else PLACEHOLDER
+            val totalDelivered = podStateManager.pulsesDelivered?.takeIf { podStateManager.isActivationCompleted }?.let { pulses ->
+                ch.insulinAmountString(PumpInsulin(pulses * PodConstants.POD_PULSE_BOLUS_UNITS))
+            } ?: PLACEHOLDER
             add(PumpInfoRow(label = rh.gs(CommonR.string.omnipod_common_overview_total_delivered), value = totalDelivered))
 
             // Active alerts
@@ -465,6 +468,18 @@ class DashOverviewViewModel(
 
     // region Helpers
 
+    private fun displayedBasalRate(): Double? {
+        val program = podStateManager.basalProgram ?: return null
+        val segments = try {
+            program.segments
+        } catch (e: NullPointerException) {
+            // Gson can restore a saved program without its required segment list.
+            aapsLogger.error(LTag.PUMP, "Cannot display the Dash basal schedule: missing saved segments", e)
+            return null
+        }
+        return if (segments.isEmpty()) null else program.rateAt(System.currentTimeMillis())
+    }
+
     private fun buildPodStatusText(): String {
         return if (podStateManager.activationProgress == ActivationProgress.NOT_STARTED) {
             rh.gs(CommonR.string.omnipod_common_pod_status_no_active_pod)
@@ -479,14 +494,15 @@ class DashOverviewViewModel(
                 }
             }
         } else {
-            if (podStateManager.podStatus!!.isRunning()) {
+            val podStatus = podStateManager.podStatus ?: return PLACEHOLDER
+            if (podStatus.isRunning()) {
                 if (podStateManager.isSuspended) {
                     rh.gs(CommonR.string.omnipod_common_pod_status_suspended)
                 } else {
                     rh.gs(CommonR.string.omnipod_common_pod_status_running)
                 }
             } else {
-                podStateManager.podStatus.toString()
+                podStatus.toString()
             }
         }
     }
