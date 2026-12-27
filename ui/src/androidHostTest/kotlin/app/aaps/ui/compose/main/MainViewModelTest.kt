@@ -5,10 +5,14 @@ import androidx.compose.material.icons.filled.Add
 import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.Scene
 import app.aaps.core.data.model.SceneEndAction
+import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.alerts.EatReminder
 import app.aaps.core.interfaces.alerts.EatReminderAction
 import app.aaps.core.interfaces.alerts.EatReminderState
+import app.aaps.core.interfaces.aps.APS
+import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.Loop
+import app.aaps.core.interfaces.aps.RT
 import app.aaps.core.interfaces.automation.Automation
 import app.aaps.core.interfaces.bolus.BatchExecutor
 import app.aaps.core.interfaces.bolus.WizardExecutor
@@ -16,16 +20,16 @@ import app.aaps.core.interfaces.clientcontrol.ActionProgress
 import app.aaps.core.interfaces.clientcontrol.ClientControlActionDispatcher
 import app.aaps.core.interfaces.clientcontrol.FailureReason
 import app.aaps.core.interfaces.configuration.Config
-import app.aaps.core.interfaces.constraints.Constraint
-import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.UserEntryLogger
+import app.aaps.core.interfaces.nsclient.ProcessedDeviceStatusData
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.overview.graph.ProfileDisplayData
 import app.aaps.core.interfaces.overview.graph.RunningModeDisplayData
 import app.aaps.core.interfaces.overview.graph.TbrDisplayData
 import app.aaps.core.interfaces.overview.graph.TempTargetDisplayData
+import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.protection.ProtectionCheck
 import app.aaps.core.interfaces.protection.ProtectionResult
@@ -61,7 +65,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -114,7 +117,8 @@ internal class MainViewModelTest {
     @Mock private lateinit var visibilityContext: VisibilityContext
     @Mock private lateinit var eatReminder: EatReminder
     @Mock private lateinit var clientControlDispatcher: ClientControlActionDispatcher
-    @Mock private lateinit var constraintsChecker: ConstraintsChecker
+    @Mock private lateinit var activePlugin: ActivePlugin
+    @Mock private lateinit var processedDeviceStatusData: ProcessedDeviceStatusData
 
     private lateinit var sut: MainViewModel
 
@@ -167,41 +171,124 @@ internal class MainViewModelTest {
         automation, persistenceLayer, aapsLogger, quickLaunchResolver, wizardExecutor,
         batchExecutor, uel, loop, protectionCheck, sceneActions, sceneChainTargetResolver,
         sceneStore, activeSceneManager, rxBus, nsClient, visibilityContext,
-        CoroutineScope(UnconfinedTestDispatcher()), eatReminder, clientControlDispatcher, constraintsChecker
+        CoroutineScope(UnconfinedTestDispatcher()), eatReminder, clientControlDispatcher, activePlugin, processedDeviceStatusData
     )
 
-    /** SMB as the overview gets it, with SMB [inPreferences], allowed by the constraints or not, on a master or a client. */
-    private fun TestScope.smbStateFor(inPreferences: Boolean, allowed: Boolean, master: Boolean = true): SmbState {
-        whenever(preferences.observe(BooleanKey.ApsUseSmb)).thenReturn(MutableStateFlow(inPreferences))
-        whenever(config.APS).thenReturn(master)
+    private val smbNow = 1_000_000L
+
+    private fun result(smbAllowed: Boolean?, algorithm: APSResult.Algorithm = APSResult.Algorithm.SMB) =
+        RT(algorithm = algorithm, runningDynamicIsf = false, smbAllowed = smbAllowed)
+
+    /** A master with [algorithm] chosen, whose last loop run was [minutesAgo] and gave [run]; null for no run yet */
+    private fun master(run: RT?, algorithm: APSResult.Algorithm = APSResult.Algorithm.SMB, minutesAgo: Long = 1) {
+        whenever(config.APS).thenReturn(true)
+        whenever(dateUtil.now()).thenReturn(smbNow)
+        val aps = mock<APS>()
+        whenever(aps.algorithm).thenReturn(algorithm)
+        whenever(activePlugin.activeAPS).thenReturn(aps)
+        val lastRun = run?.let {
+            val request = mock<APSResult>()
+            whenever(request.rawData()).thenReturn(it)
+            Loop.LastRun().apply {
+                this.request = request
+                lastAPSRun = smbNow - T.mins(minutesAgo).msecs()
+            }
+        }
+        whenever(loop.lastRun).thenReturn(lastRun)
+    }
+
+    /** A client that got [run] from its master, made [minutesAgo]; null for nothing received yet */
+    private fun client(run: RT?, minutesAgo: Long = 1) {
+        whenever(config.AAPSCLIENT).thenReturn(true)
+        whenever(dateUtil.now()).thenReturn(smbNow)
+        val data = ProcessedDeviceStatusData.OpenAPSData().apply {
+            suggested = run
+            clockSuggested = smbNow - T.mins(minutesAgo).msecs()
+        }
+        whenever(processedDeviceStatusData.openAPSData).thenReturn(data)
+    }
+
+    @Test
+    fun `smb switched off shows no triangle, whatever the last run says`() = runTest {
+        master(result(smbAllowed = true))
+        assertThat(sut.smbState(switchedOn = false)).isEqualTo(SmbState.OFF)
+    }
+
+    @Test
+    fun `a last run that allowed smb shows the filled triangle`() = runTest {
+        master(result(smbAllowed = true))
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.ON)
+    }
+
+    @Test
+    fun `a last run that did not allow smb shows only the outline`() = runTest {
+        master(result(smbAllowed = false))
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.BLOCKED)
+    }
+
+    @Test
+    fun `an algorithm without smb shows no triangle, also before its first run`() = runTest {
+        master(result(smbAllowed = null, algorithm = APSResult.Algorithm.AMA), algorithm = APSResult.Algorithm.AMA)
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.OFF)
+
+        master(run = null, algorithm = APSResult.Algorithm.AMA)
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.OFF)
+    }
+
+    @Test
+    fun `after a change from AMA the triangle is only the outline until the first run`() = runTest {
+        master(result(smbAllowed = null, algorithm = APSResult.Algorithm.AMA), algorithm = APSResult.Algorithm.SMB)
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.BLOCKED)
+    }
+
+    @Test
+    fun `without a loop run lately smb is not in use, so only the outline`() = runTest {
+        master(run = null)
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.BLOCKED)
+
+        master(result(smbAllowed = true), minutesAgo = 10)
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.ON)
+        master(result(smbAllowed = true), minutesAgo = 11)
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.BLOCKED)
+    }
+
+    @Test
+    fun `a client shows what the last run of its master decided`() = runTest {
+        client(result(smbAllowed = true))
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.ON)
+        client(result(smbAllowed = false))
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.BLOCKED)
+        client(result(smbAllowed = null, algorithm = APSResult.Algorithm.AMA))
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.OFF)
+        client(result(smbAllowed = true), minutesAgo = 11)
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.BLOCKED)
+        assertThat(sut.smbState(switchedOn = false)).isEqualTo(SmbState.OFF)
+    }
+
+    @Test
+    fun `with a master that does not send the decision only the switch counts on a client`() = runTest {
+        client(result(smbAllowed = null))
+        assertThat(sut.smbState(switchedOn = true)).isEqualTo(SmbState.ON)
+    }
+
+    /** The decision goes to Nightscout with the run, false too, and a client reads it from there */
+    @Test
+    fun `the decision survives the way through Nightscout`() {
+        assertThat(RT.deserialize(result(smbAllowed = false).serialize()).smbAllowed).isFalse()
+        assertThat(RT.deserialize(result(smbAllowed = true).serialize()).smbAllowed).isTrue()
+        assertThat(result(smbAllowed = null).serialize()).doesNotContain("smbAllowed")
+    }
+
+    @Test
+    fun `overview shows the decision when SMB is switched on`() = runTest {
+        master(result(smbAllowed = false))
+        whenever(preferences.observe(BooleanKey.ApsUseSmb)).thenReturn(MutableStateFlow(true))
         whenever(rh.gs(any<TextRef>())).thenReturn("text")
-        val constraint = mock<Constraint<Boolean>>()
-        whenever(constraint.value()).thenReturn(allowed)
-        whenever { constraintsChecker.isSMBModeEnabled() }.thenReturn(constraint)
         sut = buildSut()
         backgroundScope.launch { sut.uiState.collect {} }
         runCurrent()
-        return sut.uiState.value.smbState
-    }
 
-    @Test
-    fun `smb off in the preferences shows no triangle`() = runTest {
-        assertThat(smbStateFor(inPreferences = false, allowed = true)).isEqualTo(SmbState.OFF)
-    }
-
-    @Test
-    fun `smb on and allowed shows the filled triangle`() = runTest {
-        assertThat(smbStateFor(inPreferences = true, allowed = true)).isEqualTo(SmbState.ON)
-    }
-
-    @Test
-    fun `smb on but stopped by a constraint shows only the outline`() = runTest {
-        assertThat(smbStateFor(inPreferences = true, allowed = false)).isEqualTo(SmbState.BLOCKED)
-    }
-
-    @Test
-    fun `a client does not ask its own constraints, it does not loop`() = runTest {
-        assertThat(smbStateFor(inPreferences = true, allowed = false, master = false)).isEqualTo(SmbState.ON)
+        assertThat(sut.uiState.value.smbState).isEqualTo(SmbState.BLOCKED)
     }
 
     @Test

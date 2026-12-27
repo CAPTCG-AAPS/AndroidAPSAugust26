@@ -346,4 +346,83 @@ class DetermineBasalAutoISFTest : TestBaseWithProfile() {
         assertThat(enableSmbAlwaysWithTempTarget(100.0)).isFalse()
         assertThat(enableSmbAlwaysWithTempTarget(5.6 * Constants.MMOLL_TO_MGDL)).isFalse()
     }
+
+    // --- RT.smbAllowed, which the SMB triangle of the overview shows ----------------------------
+
+    /** SMB always on and allowed, BG steady above the target, with a temp target of [tempTargetMgdl] when given */
+    private fun smbAllowed(loopWantedSmb: String = "AAPS", tempTargetMgdl: Double? = null, microBolusAllowed: Boolean = true, delta: Double = 0.0): Boolean? =
+        indicatorResult(loopWantedSmb, tempTargetMgdl, microBolusAllowed, delta).smbAllowed
+
+    private fun indicatorResult(
+        loopWantedSmb: String = "AAPS",
+        tempTargetMgdl: Double? = null,
+        microBolusAllowed: Boolean = true,
+        delta: Double = 0.0,
+        bg: Double = glucoseStatus().glucose,
+        iob: Array<IobTotal> = iobArray()
+    ): RT {
+        val always = profile().copy(enableSMB_always = true, allowSMB_with_high_temptarget = false)
+        return sut.determine_basal(
+            glucose_status = glucoseStatus().copy(glucose = bg, delta = delta, shortAvgDelta = delta, longAvgDelta = delta),
+            currenttemp = CurrentTemp(0, 0.0, null),
+            iob_data_array = iob,
+            profile = tempTargetMgdl?.let { always.copy(temptargetSet = true, min_bg = it, max_bg = it, target_bg = it) } ?: always,
+            autosens_data = AutosensResult(ratio = 1.0),
+            meal_data = noMeal(),
+            microBolusAllowed = microBolusAllowed,
+            currentTime = currentTime,
+            flatBGsDetected = false,
+            autoIsfMode = false,
+            loop_wanted_smb = loopWantedSmb,
+            profile_percentage = 100,
+            smb_ratio = 0.5,
+            smb_max_range_extension = 1.0,
+            iob_threshold_percent = 100,
+            auto_isf_consoleError = mutableListOf(),
+            auto_isf_consoleLog = mutableListOf()
+        )
+    }
+
+    @Test
+    fun `SMB units temp basal and requested delivery time match the pre-indicator results`() {
+        fun iobSinceBolus(minutes: Int) = Array(48) { i ->
+            val time = currentTime + i * 5 * 60_000L
+            IobTotal(
+                time = time, iob = 0.0, activity = 0.0, lastBolusTime = currentTime - minutes * 60_000L,
+                iobWithZeroTemp = IobTotal(time = time, iob = 0.0, activity = 0.0)
+            )
+        }
+        val results = listOf(
+            indicatorResult(bg = 220.0, iob = iobSinceBolus(60)),
+            indicatorResult(bg = 220.0, iob = iobSinceBolus(1)),
+            indicatorResult(),
+            indicatorResult(delta = 40.0),
+            indicatorResult(tempTargetMgdl = 140.0)
+        )
+
+        assertThat(results.map { Triple(it.units, it.rate, it.duration) }).containsExactly(
+            Triple(0.5, 3.0, 30), Triple(null, 3.0, 30), Triple(null, 1.0, 30),
+            Triple(null, 3.0, 30), Triple(null, 0.0, 60)
+        ).inOrder()
+        results.forEach { assertThat(it.deliverAt).isEqualTo(currentTime) }
+    }
+
+    @Test
+    fun `the run says if it allowed SMB, as in SMB`() {
+        assertThat(smbAllowed()).isTrue()
+        assertThat(smbAllowed(tempTargetMgdl = 140.0)).isFalse()
+        assertThat(smbAllowed(microBolusAllowed = false)).isFalse()
+        assertThat(smbAllowed(delta = 40.0)).isFalse()
+    }
+
+    /**
+     * With "Enable SMB on even target" the target decides and not the temp target rule: an even high temp target
+     * keeps SMB, an odd target stops it also without a temp target. See `OpenAPSAutoISFPlugin.loop_smb`.
+     */
+    @Test
+    fun `with SMB on even target the target decides`() {
+        assertThat(smbAllowed(loopWantedSmb = "enforced", tempTargetMgdl = 120.0)).isTrue()
+        assertThat(smbAllowed(loopWantedSmb = "blocked")).isFalse()
+        assertThat(smbAllowed(loopWantedSmb = "iobTH")).isFalse()
+    }
 }

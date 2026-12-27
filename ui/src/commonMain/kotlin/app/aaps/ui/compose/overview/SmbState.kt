@@ -6,15 +6,12 @@ package app.aaps.ui.compose.overview
  */
 enum class SmbState {
 
-    /** SMB is off in the preferences: no triangle. */
+    /** SMB is switched off or the algorithm does not support it. */
     OFF,
 
-    /** SMB is on, and the constraints allow it now: a filled triangle. */
+    /** The latest loop run allowed SMB, even if it did not need a dose. */
     ON,
 
-    /**
-     * SMB is on in the preferences, but a constraint does not allow it now, for example an objective
-     * not reached yet, open loop or a pump without SMB: only the outline of the triangle.
-     */
+    /** The latest loop run did not allow SMB or there is no recent result. */
     BLOCKED
 }

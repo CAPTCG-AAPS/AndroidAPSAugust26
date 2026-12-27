@@ -15,7 +15,9 @@ import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.alerts.EatReminder
 import app.aaps.core.interfaces.alerts.EatReminderAction
 import app.aaps.core.interfaces.alerts.EatReminderState
+import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.Loop
+import app.aaps.core.interfaces.aps.RT
 import app.aaps.core.interfaces.automation.Automation
 import app.aaps.core.interfaces.bolus.BatchAction
 import app.aaps.core.interfaces.bolus.BatchExecutor
@@ -25,10 +27,11 @@ import app.aaps.core.interfaces.clientcontrol.ClientControlActionDispatcher
 import app.aaps.core.interfaces.clientcontrol.isNotDeliveryError
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.configuration.ExternalOptions
-import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.UserEntryLogger
+import app.aaps.core.interfaces.nsclient.ProcessedDeviceStatusData
+import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.overview.graph.ProfileDisplayData
 import app.aaps.core.interfaces.overview.graph.RunningModeDisplayData
@@ -143,7 +146,8 @@ class MainViewModel(
     private val appScope: CoroutineScope,
     private val eatReminder: EatReminder,
     private val clientControlDispatcher: ClientControlActionDispatcher,
-    private val constraintsChecker: ConstraintsChecker
+    private val activePlugin: ActivePlugin,
+    private val processedDeviceStatusData: ProcessedDeviceStatusData
 ) : ViewModel() {
 
     // Event-driven state (drawer, dialogs, simple-mode preference). Imperative .update{} calls
@@ -265,17 +269,22 @@ class MainViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MainUiState())
 
-    /**
-     * SMB as the overview shows it. On in the preferences is not enough: a constraint can stop it, for
-     * example an objective not reached yet, open loop or a pump without SMB, and then the triangle is only
-     * an outline. Asked again with every chip update, so also every 30 seconds. A client does not loop, so
-     * its own constraints say nothing about the master: there only the preference counts.
-     */
-    private suspend fun smbState(enabledInPreferences: Boolean): SmbState = when {
-        !enabledInPreferences                         -> SmbState.OFF
-        !config.APS                                   -> SmbState.ON
-        constraintsChecker.isSMBModeEnabled().value() -> SmbState.ON
-        else                                          -> SmbState.BLOCKED
+    /** Uses the latest loop result for display, refreshed with the Overview chips. */
+    internal fun smbState(switchedOn: Boolean): SmbState {
+        if (!switchedOn) return SmbState.OFF
+        val now = dateUtil.now()
+        val maxAge = T.mins(10).msecs()
+        if (config.APS) {
+            if (activePlugin.activeAPS?.algorithm == APSResult.Algorithm.AMA) return SmbState.OFF
+            val run = loop.lastRun?.takeIf { now - it.lastAPSRun <= maxAge }
+            return if ((run?.request?.rawData() as? RT)?.smbAllowed == true) SmbState.ON else SmbState.BLOCKED
+        }
+        if (!config.AAPSCLIENT) return SmbState.OFF
+        val data = processedDeviceStatusData.openAPSData
+        val result = data.suggested?.takeIf { now - data.clockSuggested <= maxAge } ?: return SmbState.BLOCKED
+        if (result.algorithm == APSResult.Algorithm.AMA) return SmbState.OFF
+        // A recent result from an older master has no display flag.
+        return if (result.smbAllowed != false) SmbState.ON else SmbState.BLOCKED
     }
 
     init {
