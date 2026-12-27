@@ -5,6 +5,8 @@ import app.aaps.core.data.model.IDs
 import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.core.interfaces.alerts.Alerts
+import app.aaps.core.interfaces.alerts.CoreAlert
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.notifications.NotificationManager
@@ -46,6 +48,7 @@ class PumpSyncNewPumpTest : TestBase() {
     @Mock lateinit var activePlugin: ActivePlugin
     @Mock lateinit var activePump: PumpWithConcentration
     @Mock lateinit var config: Config
+    @Mock lateinit var alerts: Alerts
 
     private lateinit var sut: PumpSyncImplementation
 
@@ -79,7 +82,7 @@ class PumpSyncNewPumpTest : TestBase() {
         }
 
         whenever(config.appInitialized).thenReturn(true)
-        sut = PumpSyncImplementation(aapsLogger, dateUtil, preferences, notificationManager, profileFunction, persistenceLayer, activePlugin, config)
+        sut = PumpSyncImplementation(aapsLogger, dateUtil, preferences, notificationManager, profileFunction, persistenceLayer, activePlugin, config, { alerts })
     }
 
     private suspend fun insert(timestamp: Long, type: TE.Type) =
@@ -315,6 +318,7 @@ class PumpSyncNewPumpTest : TestBase() {
         sut.connectNewPump(endRunning = true)
 
         verify(persistenceLayer).confirmTemporaryIds()
+        verify(alerts).resolve(CoreAlert.PROFILE_UPDATE_FAILED.source, CoreAlert.PROFILE_UPDATE_FAILED.key)
     }
 
     /** Called only to accept data again, not for a pump change. */
@@ -323,5 +327,6 @@ class PumpSyncNewPumpTest : TestBase() {
         sut.connectNewPump(endRunning = false)
 
         verify(persistenceLayer, never()).confirmTemporaryIds()
+        verify(alerts, never()).resolve(any(), any())
     }
 }

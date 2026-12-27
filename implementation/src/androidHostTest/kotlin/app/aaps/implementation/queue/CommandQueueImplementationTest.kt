@@ -45,11 +45,13 @@ import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.DecimalFormatter
 import app.aaps.core.interfaces.utils.fabric.FabricPrivacy
+import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.objects.constraints.ConstraintObject
 import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.core.ui.CoreUiStrings
+import app.aaps.implementation.pump.PumpSyncImplementation
 import app.aaps.core.ui.compose.pump.PumpCommunicationStatus
 import app.aaps.implementation.profile.ProfileSwitchSilentGate
 import app.aaps.shared.tests.TestBaseWithProfile
@@ -76,6 +78,7 @@ import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argThat
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeast
 import org.mockito.kotlin.eq
@@ -1060,6 +1063,29 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         assertThat(persisted).isFalse()
         verifyFailureRaised(TextRef.Literal("pump rejected"))
         verify(alerts, never()).resolve(any(), any())
+    }
+
+    @Test
+    fun `a failed profile write on the replacement pump raises its own alarm`() = runTest {
+        whenever(preferences.get(StringNonKey.ActivePumpSerialNumber)).thenReturn("old-pump")
+        whenever(persistenceLayer.confirmTemporaryIds()).thenReturn(0)
+        val sync = PumpSyncImplementation(
+            aapsLogger, dateUtil, preferences, notificationManager,
+            profileFunction, persistenceLayer, activePlugin, config, { alerts }
+        )
+        val alarm = CoreAlert.PROFILE_UPDATE_FAILED
+
+        sync.connectNewPump(endRunning = true)
+        val persisted = commandQueue.postProfileWriteResult(
+            enactResult(isSuccess = false, isEnacted = false, commentText = "Replacement pump rejected the profile")
+        )
+
+        assertThat(persisted).isFalse()
+        inOrder(alerts) {
+            verify(alerts).resolve(alarm.source, alarm.key)
+            verify(alerts).raise(argThat { kind == alarm })
+        }
+        verifyFailureRaised(TextRef.Literal("Replacement pump rejected the profile"))
     }
 
     @Test
