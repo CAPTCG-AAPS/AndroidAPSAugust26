@@ -110,6 +110,10 @@ abstract class OmnipodWizardViewModel(
 
     protected val disposable = CompositeDisposable()
 
+    private val _actionStartedAt = MutableStateFlow<Long?>(null)
+    /** Monotonic start time in nanoseconds, retained across screen recreation. */
+    val actionStartedAt: StateFlow<Long?> = _actionStartedAt
+
     // endregion
 
     // region Events
@@ -340,6 +344,7 @@ abstract class OmnipodWizardViewModel(
      */
     fun executeAction() {
         val step = _currentStep.value ?: return
+        _actionStartedAt.value = System.nanoTime().takeIf { step == OmnipodWizardStep.DEACTIVATE_POD }
         _actionState.value = ActionState.Executing
 
         disposable += getActionForStep(step)
@@ -347,6 +352,7 @@ abstract class OmnipodWizardViewModel(
             .observeOn(aapsSchedulers.main)
             .subscribeBy(
                 onSuccess = { result ->
+                    _actionStartedAt.value = null
                     if (result.success) {
                         _actionState.value = ActionState.Success(result)
                     } else {
@@ -356,6 +362,7 @@ abstract class OmnipodWizardViewModel(
                     }
                 },
                 onError = { throwable ->
+                    _actionStartedAt.value = null
                     logger.error(LTag.PUMP, "Error executing wizard action for step $step", throwable)
                     _actionState.value = ActionState.Error(
                         throwable.message ?: "Unexpected error"

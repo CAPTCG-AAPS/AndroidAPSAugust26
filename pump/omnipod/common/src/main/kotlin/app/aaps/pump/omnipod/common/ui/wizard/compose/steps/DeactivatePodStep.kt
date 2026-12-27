@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.banner.ErrorBanner
 import app.aaps.core.ui.compose.dialogs.OkCancelDialog
 import app.aaps.core.ui.compose.pump.WizardButton
@@ -25,6 +27,8 @@ import app.aaps.pump.omnipod.common.R
 import app.aaps.pump.omnipod.common.ui.wizard.compose.ActionState
 import app.aaps.pump.omnipod.common.ui.wizard.compose.OmnipodWizardStep
 import app.aaps.pump.omnipod.common.ui.wizard.compose.OmnipodWizardViewModel
+import kotlinx.coroutines.delay
+import app.aaps.core.interfaces.R as InterfacesR
 import app.aaps.core.ui.R as CoreUiR
 
 /**
@@ -41,7 +45,17 @@ fun DeactivatePodStep(
     onCancel: () -> Unit
 ) {
     val actionState by viewModel.actionState.collectAsStateWithLifecycle()
+    val actionStartedAt by viewModel.actionStartedAt.collectAsStateWithLifecycle()
     var showDiscardDialog by remember { mutableStateOf(false) }
+
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(actionStartedAt) {
+        val startedAt = actionStartedAt ?: return@LaunchedEffect
+        while (true) {
+            elapsedSeconds = ((System.nanoTime() - startedAt) / 1_000_000_000).toInt()
+            delay(1_000)
+        }
+    }
 
     // Auto-execute on first composition
     LaunchedEffect(Unit) {
@@ -66,11 +80,14 @@ fun DeactivatePodStep(
     DeactivatePodStepContent(
         actionState = actionState,
         text = stringResource(textResId),
+        elapsedSeconds = if (actionStartedAt == null) 0 else elapsedSeconds,
         onNext = { viewModel.moveToNext() },
         onDiscard = { showDiscardDialog = true },
         onCancel = onCancel
     )
 }
+
+private const val NO_ANSWER_HINT_SECONDS = 20
 
 /**
  * @see PreviewDeactivating
@@ -81,6 +98,7 @@ fun DeactivatePodStep(
 internal fun DeactivatePodStepContent(
     actionState: ActionState,
     text: String,
+    elapsedSeconds: Int,
     onNext: () -> Unit,
     onDiscard: () -> Unit,
     onCancel: () -> Unit
@@ -119,6 +137,21 @@ internal fun DeactivatePodStepContent(
                         .size(64.dp)
                         .align(Alignment.CenterHorizontally)
                 )
+                if (actionState is ActionState.Executing) {
+                    Spacer(modifier = Modifier.height(AapsSpacing.extraLarge))
+                    Text(
+                        text = stringResource(InterfacesR.string.connecting_for, elapsedSeconds),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    )
+                    if (elapsedSeconds >= NO_ANSWER_HINT_SECONDS) {
+                        Spacer(modifier = Modifier.height(AapsSpacing.extraLarge))
+                        Text(
+                            text = stringResource(R.string.omnipod_common_pod_deactivation_wizard_no_answer),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+                }
             }
 
             is ActionState.Success   -> {
