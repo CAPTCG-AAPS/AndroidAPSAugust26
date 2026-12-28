@@ -31,6 +31,10 @@ class TestCommandExecutionPlatform(
 
     override fun hasBluetoothPermission(): Boolean = bluetoothPermission
 
+    @Volatile var bluetoothOff: Boolean = false
+    override fun isBluetoothOff(): Boolean = bluetoothOff
+    override var canSwitchBluetoothOn: Boolean = false
+
     override suspend fun restartBluetooth() {
         bluetoothRestarts++
     }
