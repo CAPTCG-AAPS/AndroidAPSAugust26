@@ -19,7 +19,6 @@ import app.aaps.core.interfaces.rx.events.EventConfigBuilderChange
 import app.aaps.core.interfaces.rx.events.EventInitializationChanged
 import app.aaps.core.interfaces.rx.events.EventNsClientStatusUpdated
 import app.aaps.core.interfaces.source.BgSource
-import app.aaps.core.interfaces.source.CgmDriver
 import app.aaps.core.interfaces.source.CgmSensorState
 import app.aaps.core.interfaces.source.CgmWarmup
 import app.aaps.core.interfaces.stats.TddCalculator
@@ -252,54 +251,6 @@ internal class StatusViewModelTest {
         awaitValue(finished, 1)
 
         assertThat(viewModel.uiState.value.sensorStatus?.ageStatus).isEqualTo(StatusLevel.WARNING)
-        screen.cancelAndJoin()
-    }
-
-    @Test
-    fun `driver insertion date survives the cleanup cutoff and follows replacement`() = runBlocking<Unit> {
-        givenStatusData()
-        val day = 86_400_000L
-        val source = mock<CgmDriver>()
-        whenever(activePlugin.activeBgSource).thenReturn(source)
-        whenever(source.sensorBatteryLevel).thenReturn(-1)
-        whenever(source.sensorInsertionTimestamp).thenReturn(SENSOR_TIME)
-        whenever(preferences.get(IntNonKey.SensorLifetimeHours)).thenReturn(365 * 24)
-        whenever(dateUtil.computeDiff(any(), any())).thenAnswer {
-            val elapsed = it.getArgument<Long>(1) - it.getArgument<Long>(0)
-            TimeDiff(elapsed / day, elapsed % day / 3_600_000L, 0, 0, 0, 0, 0)
-        }
-        whenever(rh.gs(eq(UiStrings.status_age_short), any(), any())).thenAnswer {
-            "${it.arguments[1]}d${it.arguments[2]}h"
-        }
-        whenever(rh.gs(eq(UiStrings.status_age_short_hours), any())).thenAnswer { "${it.arguments[1]}h" }
-        val newerEvent = mock<TE>()
-        whenever(newerEvent.timestamp).thenReturn(SENSOR_TIME + 89 * day)
-        whenever(persistenceLayer.getLastTherapyRecordUpToNow(TE.Type.SENSOR_CHANGE)).thenReturn(newerEvent)
-        whenever(dateUtil.now()).thenReturn(SENSOR_TIME + 91 * day)
-        val viewModel = newViewModel()
-        val screen = show(viewModel)
-
-        assertThat(awaitValue(finished, 1)).isEqualTo(1)
-        assertThat(viewModel.uiState.value.sensorStatus?.age).isEqualTo("91d0h")
-
-        // Model the database after cleanup has removed the insertion event.
-        whenever(persistenceLayer.getLastTherapyRecordUpToNow(TE.Type.SENSOR_CHANGE)).thenReturn(null)
-        whenever(dateUtil.now()).thenReturn(SENSOR_TIME + 94 * day)
-        teChanges.emit(emptyList())
-        assertThat(awaitValue(finished, 2)).isEqualTo(2)
-        assertThat(viewModel.uiState.value.sensorStatus?.age).isEqualTo("94d0h")
-
-        val replacement = SENSOR_TIME + 365 * day
-        whenever(dateUtil.now()).thenReturn(replacement)
-        teChanges.emit(emptyList())
-        assertThat(awaitValue(finished, 3)).isEqualTo(3)
-        assertThat(viewModel.uiState.value.sensorStatus?.age).isEqualTo("365d0h")
-        assertThat(viewModel.uiState.value.sensorStatus?.ageStatus).isEqualTo(StatusLevel.CRITICAL)
-
-        whenever(source.sensorInsertionTimestamp).thenReturn(replacement)
-        teChanges.emit(emptyList())
-        assertThat(awaitValue(finished, 4)).isEqualTo(4)
-        assertThat(viewModel.uiState.value.sensorStatus?.age).isEqualTo("0h")
         screen.cancelAndJoin()
     }
 

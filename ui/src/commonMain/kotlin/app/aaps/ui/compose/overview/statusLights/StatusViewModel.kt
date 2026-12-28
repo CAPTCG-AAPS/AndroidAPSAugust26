@@ -206,12 +206,10 @@ class StatusViewModel(
     }
 
     private suspend fun buildSensorStatus(): StatusItem {
-        val bgSource = activePlugin.activeBgSource
-        val insertionTimestamp = withContext(aapsIoDispatcher) {
-            val reported = if (config.AAPSCLIENT) null else (bgSource as? CgmDriver)?.sensorInsertionTimestamp
-            reported?.takeIf { it in 1..dateUtil.now() }
-                ?: persistenceLayer.getLastTherapyRecordUpToNow(TE.Type.SENSOR_CHANGE)?.timestamp
+        val event = withContext(aapsIoDispatcher) {
+            persistenceLayer.getLastTherapyRecordUpToNow(TE.Type.SENSOR_CHANGE)
         }
+        val bgSource = activePlugin.activeBgSource
         val hasBattery = !config.AAPSCLIENT && bgSource.sensorBatteryLevel != -1
         // Show battery beside sensor age on the compact row when the CGM driver reports a level.
         val showCgmBattery = hasBattery && bgSource is CgmDriver
@@ -226,9 +224,9 @@ class StatusViewModel(
 
         return StatusItem(
             label = rh.gs(CoreUiStrings.sensor_label),
-            age = insertionTimestamp?.let { formatAge(it) } ?: "-",
-            ageStatus = insertionTimestamp?.let { getAgeStatus(it, warningHours, criticalHours) } ?: StatusLevel.UNSPECIFIED,
-            agePercent = insertionTimestamp?.let { getAgePercent(it, criticalHours) } ?: 0f,
+            age = event?.let { formatAge(it.timestamp) } ?: "-",
+            ageStatus = event?.let { getAgeStatus(it.timestamp, warningHours, criticalHours) } ?: StatusLevel.UNSPECIFIED,
+            agePercent = event?.let { getAgePercent(it.timestamp, criticalHours) } ?: 0f,
             level = level,
             levelStatus = if (levelPercent >= 0) getLevelStatus((levelPercent * 100).toDouble(), IntKey.OverviewSbatWarning, IntKey.OverviewSbatCritical) else StatusLevel.UNSPECIFIED,
             levelPercent = if (levelPercent >= 0) 1f - levelPercent else -1f,

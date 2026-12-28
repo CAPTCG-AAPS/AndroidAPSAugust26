@@ -112,24 +112,6 @@ class EversensePluginTest {
         notifications: NotificationManager = this.notifications
     ) = EversensePlugin(texts, mock(), preferences, mock<Config>().also { whenever(it.VERSION_NAME).thenReturn("test") }, notifications, { backend }, dateUtil, persistence, bleCentral, pairing, { alerts })
 
-    @Test fun onlyThe365ReportsItsInsertionDateToOverview() {
-        val driver = backend()
-        val state = EversenseState()
-        whenever(driver.getCurrentState()).thenReturn(state)
-        val source = plugin(backend = driver)
-
-        whenever(driver.pairedDeviceId).thenReturn("paired-device")
-        state.insertionDate = NOW
-        assertThat(source.sensorInsertionTimestamp).isNull()
-        whenever(driver.transmitterIs365()).thenReturn(true)
-        assertThat(source.sensorInsertionTimestamp).isEqualTo(NOW)
-        state.insertionDate = 0L
-        assertThat(source.sensorInsertionTimestamp).isNull()
-        state.insertionDate = NOW
-        whenever(driver.pairedDeviceId).thenReturn(null)
-        assertThat(source.sensorInsertionTimestamp).isNull()
-    }
-
     private fun text(ref: TextRef) = texts.gs(ref)
 
     /** The only setting is the cloud upload (logging is AAPS's own); the login is the pairing wizard's, not a setting to export. */
