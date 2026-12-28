@@ -139,7 +139,7 @@ class AndroidBleCentralTest {
 
     @Test
     fun aBadAddressIsNotSupported() = runBlocking {
-        assertThat(failureOf(central.connect(DeviceId("not an address"))).kind).isEqualTo(BleFailure.Kind.NOT_SUPPORTED)
+        assertThat(failureOf(central.connect(DeviceId("not an address"))).kind).isEqualTo(BleFailure.Kind.UNKNOWN_DEVICE)
     }
 
     // ---- The link -----------------------------------------------------------------------------------------------

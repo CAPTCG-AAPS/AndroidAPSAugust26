@@ -253,7 +253,8 @@ class AndroidBleCentral(
 
     override suspend fun connect(device: DeviceId, options: ConnectOptions): BleResult<BleLink> {
         unavailable(scan = false)?.let { return BleResult.Failed(it) }
-        val remote = remote(device) ?: return notAnAddress(device)
+        val remote = remote(device)
+            ?: return BleResult.Failed(BleFailure(BleFailure.Kind.UNKNOWN_DEVICE, message = "not a Bluetooth address: ${device.value}"))
         watchLinkEnds()
         awaitLastLinkDown(remote)
         val connection = Connection(device)

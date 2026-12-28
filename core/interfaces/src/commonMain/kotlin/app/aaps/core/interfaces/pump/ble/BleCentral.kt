@@ -282,6 +282,9 @@ data class BleFailure(val kind: Kind, val platformStatus: Int? = null, val messa
         /** The link is dead: closed, or the connection was lost. */
         NO_LINK,
 
+        /** The platform cannot resolve this saved Bluetooth device ID. */
+        UNKNOWN_DEVICE,
+
         /** The device does not have the service or the characteristic, or it does not allow the operation on it. */
         NOT_SUPPORTED,
         TIMEOUT,
