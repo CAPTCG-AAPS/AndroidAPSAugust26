@@ -4,6 +4,8 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.SharedPreferences
+import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.UnknownPodAddressException
+import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.scan.BleDiscoveredDevice
 import app.aaps.pump.omnipod.common.bledriver.comm.legacy.LegacyBleDeviceManager
 import app.aaps.pump.omnipod.common.bledriver.comm.Ids
 import app.aaps.pump.omnipod.common.bledriver.comm.OmnipodDashBleManagerImpl
@@ -85,6 +87,23 @@ class OmnipodDashBleManagerTest {
         whenever(session.sendCommand(command)).thenReturn(CommandSendSuccess)
         whenever(session.readAndAckResponse()).thenReturn(CommandReceiveSuccess(response))
         manager = OmnipodDashBleManagerImpl(mock(), podState, mock(), connectionFactory, deviceManager)
+    }
+
+    @Test
+    fun `Dash scans for its saved pod ID when Android rejects an imported address`() {
+        val found = "11:22:33:44:55:66"
+        val scanner = mock<PodScanner>()
+        val advertised = mock<BleDiscoveredDevice>()
+        whenever(advertised.address).thenReturn(found)
+        whenever(deviceManager.createPodScanner()).thenReturn(scanner)
+        whenever(scanner.scanForPod(PodScanner.SCAN_FOR_SERVICE_UUID, 123456L)).thenReturn(advertised)
+        whenever(connectionFactory.createConnection(address)).thenAnswer { throw UnknownPodAddressException() }
+        whenever(connectionFactory.createConnection(found)).thenReturn(connection)
+        val order = inOrder(connection, podState)
+        val observer = manager.connect(12_345L).test()
+        observer.assertComplete().assertNoErrors().assertValueAt(1) { it is PodEvent.Scanning }
+        order.verify(connection).establishSession(eq(ltk), eq(1.toByte()), any(), eq(firstSqn))
+        order.verify(podState).replaceBluetoothAddress(found)
     }
 
     @Test

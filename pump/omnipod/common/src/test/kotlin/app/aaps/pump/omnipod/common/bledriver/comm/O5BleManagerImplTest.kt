@@ -3,6 +3,8 @@ package app.aaps.pump.omnipod.common.bledriver.comm
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.UnknownPodAddressException
+import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.ConnectException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.FailedToConnectException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.PairingException
 import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.device.BleDeviceManager
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.spy
@@ -70,6 +73,33 @@ class O5BleManagerImplTest {
         whenever(conn.session).thenReturn(session)
         whenever(bleConnectionFactory.create(podAddress, 42L)).thenReturn(conn)
         return session
+    }
+
+    @Test
+    fun `Omnipod 5 scans for its controller and saves the address only after session establishment`() {
+        val found = "11:22:33:44:55:66"
+        val ltk = ByteArray(16)
+        val sqn = ByteArray(6)
+        val connection = mock<BleConnection>()
+        whenever(podState.bluetoothAddress).thenReturn(podAddress)
+        whenever(podState.controllerId).thenReturn(42L)
+        whenever(podState.podId).thenReturn(43L)
+        whenever(podState.ltk).thenReturn(ltk)
+        whenever(podState.increaseEapAkaSequenceNumber()).thenReturn(sqn)
+        whenever(bleDeviceManager.isBluetoothAvailable()).thenReturn(true)
+        whenever(bleConnectionFactory.create(podAddress, 42L)).thenAnswer { throw UnknownPodAddressException() }
+        whenever(bleConnectionFactory.discoverPaired(42L)).thenReturn(found)
+        whenever(bleConnectionFactory.create(found, 42L)).thenReturn(connection)
+        whenever(connection.connectionState()).thenReturn(Connected)
+        whenever(connection.establishSession(eq(ltk), eq(1.toByte()), any(), eq(sqn)))
+            .thenAnswer { throw ConnectException("Session rejected") }.thenReturn(null)
+
+        val manager = newManager()
+        manager.connect(timeoutMs = 1_000).test().assertError(ConnectException::class.java)
+        verify(podState, never()).bluetoothAddress = found
+        manager.connect(timeoutMs = 1_000).test().assertComplete().assertNoErrors()
+        verify(bleConnectionFactory, times(2)).discoverPaired(42L)
+        verify(podState).bluetoothAddress = found
     }
 
     @Test

@@ -6,6 +6,7 @@ import android.content.Context
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.ConnectException
+import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.UnknownPodAddressException
 import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.session.BleConnection
 import app.aaps.pump.omnipod.common.bledriver.comm.interfaces.session.BleConnectionFactory
 import app.aaps.pump.omnipod.common.bledriver.comm.legacy.session.Connection
@@ -25,7 +26,11 @@ class LegacyBleConnectionFactory(
 
     override fun createConnection(podAddress: String): BleConnection {
         val adapter = bluetoothAdapter ?: throw ConnectException("Bluetooth not available")
-        val podDevice = adapter.getRemoteDevice(podAddress)
+        val podDevice = try {
+            adapter.getRemoteDevice(podAddress)
+        } catch (_: IllegalArgumentException) {
+            throw UnknownPodAddressException()
+        }
         return Connection(podDevice, aapsLogger, config, context, podState)
     }
 }

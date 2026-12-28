@@ -19,4 +19,16 @@ class O5AdvertisementTest {
         assertThat(O5Advertisement.controllerId(paired)).isEqualTo(0x00123456L)
         assertThat(O5Advertisement.controllerId(unrelated)).isNull()
     }
+
+    @Test
+    fun pairedScanMatchesOnlyTheSavedController() {
+        val controller = 0x00123456L
+        val paired = UUID.fromString("ce1f923d-c539-48ea-7300-0a0012345600")
+        val other = UUID.fromString("ce1f923d-c539-48ea-7300-0a0012345700")
+
+        assertThat(O5Advertisement.serviceUuid(controller)).isEqualTo(paired)
+        assertThat(O5Advertisement.matchesController(listOf(paired), controller)).isTrue()
+        assertThat(O5Advertisement.matchesController(listOf(other), controller)).isFalse()
+        assertThat(O5Advertisement.matchesController(listOf(O5Advertisement.unpairedServiceUuid), controller)).isFalse()
+    }
 }

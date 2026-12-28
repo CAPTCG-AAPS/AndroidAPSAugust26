@@ -11,6 +11,12 @@ internal object O5Advertisement {
 
     val unpairedServiceUuid: UUID = UUID.fromString("$PREFIX$UNPAIRED_CONTROLLER$SUFFIX")
 
+    fun serviceUuid(controllerId: Long): UUID =
+        UUID.fromString("$PREFIX${controllerId.toString(16).padStart(8, '0')}$SUFFIX")
+
+    fun matchesController(serviceUuids: List<UUID>, controllerId: Long): Boolean =
+        serviceUuids.singleOrNull()?.let(::controllerId) == controllerId
+
     fun controllerId(serviceUuid: UUID): Long? {
         val value = serviceUuid.toString()
         if (!value.startsWith(PREFIX) || !value.endsWith(SUFFIX)) return null

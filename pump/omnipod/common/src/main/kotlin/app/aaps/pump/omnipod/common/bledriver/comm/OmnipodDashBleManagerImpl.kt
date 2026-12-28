@@ -33,6 +33,13 @@ class OmnipodDashBleManagerImpl(
     override fun createConnection(podAddress: String): BleConnection =
         bleConnectionFactory.createConnection(podAddress)
 
+    override fun findPairedPod(): String {
+        val podId = podState.uniqueId ?: throw ConnectException("Missing paired Dash pod ID")
+        return bleDeviceManager.createPodScanner().scanForPod(PodScanner.SCAN_FOR_SERVICE_UUID, podId).address
+    }
+
+    override fun storeRediscoveredAddress(address: String) = podState.replaceBluetoothAddress(address)
+
     override fun increaseEapAkaSequenceNumber(): ByteArray = podState.increaseEapAkaSequenceNumber()
 
     override fun updateEapAkaSequenceNumber(sequenceNumber: Long) {

@@ -4,6 +4,7 @@ import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.BusyException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.ConnectException
+import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.UnknownPodAddressException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.CouldNotSendCommandException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.FailedToConnectException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.MessageIOException
@@ -38,6 +39,8 @@ abstract class SharedBleManager(
     protected var connection: BleConnection? = null
 
     protected abstract val bluetoothAddress: String?
+    protected abstract fun findPairedPod(): String
+    protected abstract fun storeRediscoveredAddress(address: String)
     protected abstract val ltk: ByteArray?
     protected abstract val ids: Ids
     protected abstract fun createConnection(podAddress: String): BleConnection
@@ -134,25 +137,37 @@ abstract class SharedBleManager(
         Observable.create { emitter ->
             acquireBusy()
             var busyReleasedBeforeCompletion = false
+            var rediscoveredAddress: String? = null
             try {
                 emitter.onNext(PodEvent.BluetoothConnecting)
                 val address = bluetoothAddress
                     ?: throw FailedToConnectException("Missing bluetoothAddress, activate the pod first")
                 if (!bleDeviceManager.isBluetoothAvailable()) throw ConnectException("Bluetooth not available")
-                val conn = connection ?: createConnection(address).also { connection = it }
+                val conn = try {
+                    connection ?: createConnection(address).also { connection = it }
+                } catch (ex: UnknownPodAddressException) {
+                    if (ltk == null || connectionWaitCond.stopConnection?.count == 0L) throw ex
+                    emitter.onNext(PodEvent.Scanning)
+                    val found = findPairedPod()
+                    if (connectionWaitCond.stopConnection?.count == 0L) throw ConnectException("stopConnecting called")
+                    rediscoveredAddress = found
+                    createConnection(found).also { connection = it }
+                }
                 if (conn.connectionState() is Connected && conn.session != null) {
                     emitter.onNext(PodEvent.AlreadyConnected(address))
                     complete(emitter::onComplete) { busyReleasedBeforeCompletion = true }
                     return@create
                 }
                 conn.connect(connectionWaitCond)
-                emitter.onNext(PodEvent.BluetoothConnected(address))
+                emitter.onNext(PodEvent.BluetoothConnected(rediscoveredAddress ?: address))
                 emitter.onNext(PodEvent.EstablishingSession)
                 establishSession(1.toByte())
+                rediscoveredAddress?.let(::storeRediscoveredAddress)
                 emitter.onNext(PodEvent.Connected)
                 complete(emitter::onComplete) { busyReleasedBeforeCompletion = true }
             } catch (ex: Exception) {
-                disconnect(false)
+                disconnect(rediscoveredAddress != null)
+                if (rediscoveredAddress != null) connection = null
                 emitter.tryOnError(ex)
             } finally {
                 if (!busyReleasedBeforeCompletion) busy.set(false)

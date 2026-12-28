@@ -4,6 +4,7 @@ import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.BusyException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.ConnectException
+import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.UnknownPodAddressException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.CouldNotSendCommandException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.FailedToConnectException
 import app.aaps.pump.omnipod.common.bledriver.comm.exceptions.MessageIOException
@@ -190,6 +191,7 @@ class O5BleManagerImpl @Inject constructor(
             if (!busy.compareAndSet(false, true)) {
                 throw BusyException()
             }
+            var rediscoveredAddress: String? = null
             try {
                 emitter.onNext(PodEvent.BluetoothConnecting)
 
@@ -200,7 +202,17 @@ class O5BleManagerImpl @Inject constructor(
                     throw ConnectException("Bluetooth not available")
                 }
 
-                val conn = connection ?: connectionForExistingPod(podAddress)
+                val conn = try {
+                    connection ?: connectionForExistingPod(podAddress)
+                } catch (ex: UnknownPodAddressException) {
+                    if (podState.ltk == null || connectionWaitCond.stopConnection?.count == 0L) throw ex
+                    val controllerId = podState.controllerId ?: throw ex
+                    emitter.onNext(PodEvent.Scanning)
+                    val found = bleConnectionFactory.discoverPaired(controllerId)
+                    if (connectionWaitCond.stopConnection?.count == 0L) throw ConnectException("stopConnecting called")
+                    rediscoveredAddress = found
+                    connectionForExistingPod(found)
+                }
                 connection = conn
                 if (conn.connectionState() is Connected && conn.session != null) {
                     emitter.onNext(PodEvent.AlreadyConnected(podAddress))
@@ -212,16 +224,18 @@ class O5BleManagerImpl @Inject constructor(
 
                 conn.connect(connectionWaitCond)
 
-                emitter.onNext(PodEvent.BluetoothConnected(podAddress))
+                emitter.onNext(PodEvent.BluetoothConnected(rediscoveredAddress ?: podAddress))
                 emitter.onNext(PodEvent.EstablishingSession)
                 establishSession(1.toByte())
+                rediscoveredAddress?.let { podState.bluetoothAddress = it }
                 emitter.onNext(PodEvent.Connected)
 
                 // See sendCommand(): release before onComplete so a chained call can run.
                 busy.set(false)
                 emitter.onComplete()
             } catch (ex: Exception) {
-                disconnect(false)
+                disconnect(rediscoveredAddress != null)
+                if (rediscoveredAddress != null) connection = null
                 emitter.tryOnError(ex)
             } finally {
                 busy.set(false)
